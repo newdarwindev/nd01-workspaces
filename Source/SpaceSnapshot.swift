@@ -20,17 +20,13 @@ struct SpaceSnapshot {
         let main =
             active.count == 1 && (active.first?["Display Identifier"] as? String) == "Main"
             ? active.first : nil
-        #if STANDARD_F3
-            let all = main?["Spaces"] as? [Record] ?? []
-            let needsLivePosition = all.contains { $0["type"] as? Int == 4 }
-            let hasLivePosition =
-                live.flatMap { position in
-                    position.current.map { position.ids.contains($0) }
-                } ?? false
-            let items = needsLivePosition && !hasLivePosition ? [] : LiveSpace.ordinaryRows(all) ?? []
-        #else
-            let items = main?["Spaces"] as? [Record] ?? []
-        #endif
+        let all = main?["Spaces"] as? [Record] ?? []
+        let needsLivePosition = all.contains { $0["type"] as? Int == 4 }
+        let hasLivePosition =
+            live.flatMap { position in
+                position.current.map { position.ids.contains($0) }
+            } ?? false
+        let items = needsLivePosition && !hasLivePosition ? [] : LiveSpace.ordinaryRows(all) ?? []
         let ordinary = items.filter { ($0["type"] as? Int) == 0 }
         let desktopIDs = ordinary.compactMap { $0["ManagedSpaceID"] as? Int }
         let valid =

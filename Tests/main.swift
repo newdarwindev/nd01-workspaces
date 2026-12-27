@@ -116,26 +116,34 @@ let reversed = Array(ordinary.reversed())
 precondition(snapshot(ordinary, 1, live: live(reversed, 1)).ids.isEmpty)
 precondition(snapshot(ordinary, 1, live: live(ordinary, 33)).activeSlot == nil)
 precondition(snapshot(ordinary + [ordinary[0]], 1).ids.isEmpty)
-#if STANDARD_F3
-    var mixed: [Record] = ordinary
-    mixed.insert(["type": 4, "ManagedSpaceID": 41], at: 1)
-    mixed.append(["type": 4, "ManagedSpaceID": 42])
-    for pos in 1...6 {
-        let s = snapshot(mixed, 1, live: live(mixed, pos))
-        precondition(s.activeSlot == pos && s.ids == Array(1...6))
-    }
-    precondition(snapshot(mixed, 1, live: live(mixed, 41)).ids.isEmpty)
-    precondition(snapshot(mixed, 1, live: live(mixed, 42)).ids.isEmpty)
-    precondition(snapshot(mixed, 1).ids.isEmpty)
-    precondition(snapshot(mixed, 1, live: live(mixed, 900)).ids.isEmpty)
-    precondition(snapshot(mixed + [["type": 3, "ManagedSpaceID": 88]], 1, live: live(mixed, 1)).ids.isEmpty)
-    precondition(snapshot(mixed + [["type": 4, "ManagedSpaceID": 1]], 1, live: live(mixed, 1)).ids.isEmpty)
-    print("PASS  Standard F3/F16, interleaved full-screen apps and blocked ambiguous states")
-#else
-    precondition(snapshot(ordinary + [["type": 4, "ManagedSpaceID": 7]], 1).ids.isEmpty)
-    precondition(
-        snapshot(ordinary, 1, live: live(ordinary + [["type": 4, "ManagedSpaceID": 7]], 1)).ids.isEmpty)
-#endif
+var mixed: [Record] = ordinary
+mixed.insert(["type": 4, "ManagedSpaceID": 41], at: 1)
+mixed.append(["type": 4, "ManagedSpaceID": 42])
+for pos in 1...6 {
+    let s = snapshot(mixed, 1, live: live(mixed, pos))
+    precondition(s.activeSlot == pos && s.ids == Array(1...6))
+}
+precondition(snapshot(mixed, 1, live: live(mixed, 41)).ids.isEmpty)
+precondition(snapshot(mixed, 1, live: live(mixed, 42)).ids.isEmpty)
+precondition(snapshot(mixed, 1).ids.isEmpty)
+precondition(snapshot(mixed, 1, live: live(mixed, 900)).ids.isEmpty)
+precondition(snapshot(mixed + [["type": 3, "ManagedSpaceID": 88]], 1, live: live(mixed, 1)).ids.isEmpty)
+precondition(snapshot(mixed + [["type": 4, "ManagedSpaceID": 1]], 1, live: live(mixed, 1)).ids.isEmpty)
+// A full-screen app added after setup must not disable the original desktop
+// order. Coming back from that app must not require closing its full-screen Space.
+let withApp: [Record] = ordinary + [["type": 4, "ManagedSpaceID": 77]]
+for position in 1...6 {
+    let from = snapshot(withApp, 1, live: live(withApp, position))
+    precondition(from.ids == Array(1...6) && from.activeSlot == position)
+}
+precondition(snapshot(withApp, 1, live: live(withApp, 77)).ids.isEmpty)
+precondition(snapshot(ordinary, 1, live: live(withApp, 77)).ids.isEmpty)
+precondition(snapshot(withApp, 1, live: live(withApp, 3)).activeSlot == 3)
+precondition(snapshot(withApp, 1, live: live(reversed, 1)).ids.isEmpty)
+precondition(snapshot(withApp, 1, live: live(withApp, 99)).ids.isEmpty)
+precondition(snapshot(withApp, 1).ids.isEmpty)
+precondition(snapshot(withApp, 1, live: live(ordinary, 3)).activeSlot == 3)
+print("PASS  Separate full-screen Spaces, active-app pause, ordinary return and blocked ambiguous states")
 precondition(snapshot(ordinary, 1, live: LiveSpace.parse([[:], [:]])).ids.isEmpty)
 precondition(!snapshot(ordinary, 1, fixed: false).fixed)
 var observation = Observation()
@@ -154,7 +162,7 @@ shortcuts["120"] = ["enabled": false, "value": ["parameters": [65535, 20, 262144
 precondition(snapshot(ordinary, 1).keys.count == 5)
 shortcuts["120"] = ["enabled": true, "value": ["parameters": [65535, 20, 131072]]]
 precondition(snapshot(ordinary, 1).keys.count == 5)
-print("PASS  Reject stale indices, extra/full-screen entries and modified shortcut evidence")
+print("PASS  Reject stale indices, extra desktops and modified shortcut evidence")
 var cycle = WorkspaceCycle(input: .f19)
 func confirmSnapshot(_ current: Role?) -> Intent? {
     let ticket = cycle.beginRead()
