@@ -1,6 +1,6 @@
 # ND01 Workspaces
 
-A native macOS menu-bar helper for six ordinary Spaces on a MacBook’s built-in display. One press of **F3** advances a desktop, including an empty one. **Shift-F3** goes back. Both directions wrap. **Control-Up** remains available for Mission Control.
+A native macOS menu-bar helper for six ordinary Spaces on a MacBook’s built-in display. One press of **F3** advances a desktop, including an empty one. **Shift-F3** goes back. Both directions wrap. Existing Mission Control shortcuts are left alone.
 
 | Desktop | Menu label | Direct shortcut |
 | --- | --- | --- |
@@ -51,6 +51,36 @@ For the standard function-key build use the following commands instead. The setu
 
 The tests simulate mapping changes and restoration in memory. They send no keys and never run hidutil. The full build tests again, generates the icon, signs the local app ad hoc and verifies its signature. Move an older build out of the build directory before rebuilding.
 
+## Optional one-time setup
+
+Manual setup above is the default. The separately compiled setup variant is for a **single built-in display with one ordinary desktop and a single standard F3 to F16 mapping**. Full-screen apps may stay open. Use it only with the owner’s permission on an unlocked Mac. Inspect [the setup code](Setup/GuidedSetup.swift) first. macOS grants broad control of the Mac to an app with Accessibility permission.
+
+~~~sh
+./scripts/build.sh --standard-f3 --with-setup
+./scripts/install.sh --stage-setup
+~~~
+
+Staging copies this build without activating it. Run the following commands **one at a time** from the same ordinary desktop. Check the corresponding report under `~/Library/Application Support/ND01 Workspaces/Guided/` after each step. Stop on a missing or failed check. The setup uses English and Russian system labels. If a control is unavailable, check it manually in System Settings before continuing.
+
+~~~sh
+app="$HOME/Applications/ND01 Workspaces.app"
+open -W -g "$app" --args --guide-access
+open -W -g "$app" --args --guide-order
+open -W -g "$app" --args --guide-spaces
+open -W -g "$app" --args --guide-shortcuts
+"$app/Contents/MacOS/ND01Workspaces" --preflight
+"$app/Contents/MacOS/ND01Workspaces" --prepare
+~~~
+
+The first stage records the original desktop, full-screen IDs, mapping, reordering and numbered shortcut state locally and requests approval. The next stages turn off automatic ordering, press the Mission Control add button up to five times and enable the six numbered shortcuts. The app checks for changes to the original desktop and full-screen IDs between actions. It cannot authorize itself or close a full-screen app. The setup stages stop once the final baseline exists. Skip the ordinary installer below after staging.
+
+An optional live diagnostic sends eight trial hotkeys from desktop 1, passes through all six desktops, checks both wraps and returns to 1. Leave the keyboard idle while it runs. It compares the actual destination with the menu and request counter, then quits to restore F16. Check `Guided/cycle.txt` and repeat preflight to verify restoration. After success, open the installed app normally.
+
+~~~sh
+open -W -g "$app" --args --check-cycle
+"$app/Contents/MacOS/ND01Workspaces" --preflight
+~~~
+
 ## First launch
 
 ~~~sh
@@ -69,11 +99,11 @@ Check the label before the first tap. The following command compares the running
 
 ## How a switch is checked
 
-The helper registers two hotkeys and posts a Control-number shortcut only for a deliberate press. It checks the original order and direct shortcuts, then samples the current desktop twice. A Space-change notification alone does not identify a desktop. The saved current desktop preference can lag. The optional, undocumented read in [LiveSpace.swift](Source/LiveSpace.swift) checks the display’s ordered IDs and current ID. The app never writes to the Spaces database.
+In ordinary use the helper registers two hotkeys and posts a Control-number shortcut only for a deliberate press. It checks the original order and direct shortcuts, then samples the current desktop twice. A Space-change notification alone does not identify a desktop. The saved current desktop preference can lag. The optional, undocumented read in [LiveSpace.swift](Source/LiveSpace.swift) checks the display’s ordered IDs and current ID. The app never writes to the Spaces database.
 
 A missed jump drops queued presses and asks you to confirm the current role before resuming. When the location cannot be identified the menu shows **Workspace unknown**. Choose the role already open to confirm the label without moving. A new live reading must agree with the selection. If macOS cannot supply a live position, each change can require confirmation and the status command cannot independently verify a match. Check the layout and shortcuts before continuing if the app pauses. Never infer success from an attempted shortcut alone.
 
-The helper has no network client, event tap, screen capture, clipboard access, window inspection, wallpaper markers or login service. The setup file contains device-local desktop IDs. A local status file contains the current role, readiness, process ID and request count. Keep both files on that Mac.
+The helper has no network client, event tap, screen capture, clipboard access, wallpaper markers or login service. Only the optional setup stages inspect the named controls in the Dock and System Settings. The setup file contains device-local desktop IDs. A local status file contains the current role, readiness, process ID and request count. Keep both files on that Mac.
 
 ## Check and restore
 

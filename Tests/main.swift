@@ -223,3 +223,41 @@ let queued = confirmSnapshot(.monitor)
 precondition(queued?.target == .review)
 precondition(confirmSnapshot(.review) == nil && cycle.ready)
 print("PASS  Obsolete reads, expiry, dropped mismatched queues and ordered rapid presses")
+
+#if GUIDED_SETUP
+    precondition(GuideStage(["--guide-order"]) == .order)
+    precondition(GuideStage(["--guide-spaces", "extra"]) == nil && GuideStage([]) == nil)
+    let originalGuide = GuideOriginal(
+        original: KeyboardMap.f16, ordinary: [22], fullScreen: [6, 7],
+        fixed: false, numbers: [])
+    precondition(originalGuide.agrees(with: [22, 23], fullScreen: [6, 7], current: 22))
+    precondition(!originalGuide.agrees(with: [22, 23], fullScreen: [6, 8], current: 22))
+    precondition(!originalGuide.agrees(with: [22, 23], fullScreen: [6, 7], current: 6))
+    precondition(!originalGuide.agrees(with: [23, 22], fullScreen: [6, 7], current: 23))
+    precondition(!originalGuide.agrees(with: [22, 6], fullScreen: [6, 7], current: 22))
+    precondition(GuideOriginal.growth(from: [22], to: [22, 23]))
+    precondition(!GuideOriginal.growth(from: [22], to: [22, 23, 24]))
+    precondition(!GuideOriginal.growth(from: Array(1...6), to: Array(1...7)))
+    precondition(!GuideOriginal.growth(from: [22, 23], to: [22, 24, 23]))
+    precondition(
+        Guide.orderLabel(
+            Guide.clean(
+                "Менять расположение рабочих пространств Spaces в зависимости от недавнего использования")))
+    precondition(
+        !Guide.orderLabel(
+            "when switching to an application, switch to a space with open windows for the application"))
+    precondition(Guide.addLabel(Guide.clean("добавить Рабочий стол")))
+    precondition(!Guide.addLabel(Guide.clean("удалить Рабочий стол")))
+    for n in 1...6 {
+        precondition(Guide.numberLabel(Guide.clean("Перейти на Рабочий стол \(n)"), n))
+        precondition(Guide.numberLabel(Guide.clean("Switch to Desktop \(n)"), n))
+        precondition(!Guide.numberLabel(Guide.clean("Switch to Desktop \(n)0"), n))
+    }
+    precondition(Guide.noConflicts([:]))
+    let occupied: Record = ["enabled": true, "value": ["parameters": [65535, 18, 1 << 18]]]
+    precondition(!Guide.noConflicts(["33": occupied]) && Guide.noConflicts(["118": occupied]))
+    precondition(!Guide.noConflicts(["119": occupied]))
+    let stops = Guide.steps.reduce([Role.mail]) { list, dir in list + [list.last!.step(dir)] }
+    precondition(stops.map(\.rawValue) == [1, 2, 3, 4, 5, 6, 1, 6, 1])
+    print("PASS  Setup guards, localized control matching, shortcut conflicts and bounded route")
+#endif

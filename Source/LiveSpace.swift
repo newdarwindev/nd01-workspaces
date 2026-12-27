@@ -61,6 +61,19 @@ struct LiveSpace {
         #endif
     }
 
+    #if GUIDED_SETUP
+        static func managedRows() -> [Record]? {
+            guard let connection, let copyDisplays else { return nil }
+            let cid = connection()
+            guard cid > 0, let data = copyDisplays(cid)?.takeRetainedValue(),
+                let screens = data as? [Record], screens.count == 1,
+                let rows = screens.first?["Spaces"] as? [Record],
+                ordinaryRows(rows) != nil
+            else { return nil }
+            return rows
+        }
+    #endif
+
     static func read() -> Self? {
         guard let connection, let copyDisplays else { return nil }
         let cid = connection()

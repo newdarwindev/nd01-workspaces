@@ -10,6 +10,14 @@ else {
     print("ND01 Workspaces is already running. Quit from its menu first.")
     exit(1)
 }
+#if GUIDED_SETUP
+    if let stage = GuideStage(options) {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.accessory)
+        NSApp.finishLaunching()
+        exit(Guide.perform(stage) ? 0 : 1)
+    }
+#endif
 if options == ["--prepare"] {
     let ok = (try? Setup.prepare()) == true
     print(
@@ -29,9 +37,25 @@ if options == ["--restore-f3"] {
         success ? "Original built-in F3 restored." : "No change. Verify the current built-in keyboard mapping.")
     exit(success ? 0 : 1)
 }
-guard !options.contains(where: { $0.hasPrefix("--") }) else { exit(64) }
+#if GUIDED_SETUP
+    let exercise = options == ["--check-cycle"]
+    if exercise && !Guide.canCheck {
+        print("Start from the first desktop of the verified guided installation.")
+        exit(1)
+    }
+    guard exercise || !options.contains(where: { $0.hasPrefix("--") }) else { exit(64) }
+#else
+    guard !options.contains(where: { $0.hasPrefix("--") }) else { exit(64) }
+#endif
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let trial = Trial()
 app.delegate = trial
+#if GUIDED_SETUP
+    if exercise {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            Guide.checkCycle()
+        }
+    }
+#endif
 withExtendedLifetime(trial) { app.run() }
