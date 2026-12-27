@@ -1,0 +1,13 @@
+.DS_Store
+/build/
+*.app/
+*.dSYM/
+*.xcuserstate
+xcuserdata/
+*.log
+*.tar
+*.zip
+*.json
+.env*
+/Baseline/
+/Revisions/
