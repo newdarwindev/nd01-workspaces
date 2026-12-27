@@ -78,6 +78,15 @@ print("PASS  Guarded built-in mapping parser and device-specific baseline")
     precondition(writes == previousWrites)
     print("PASS  Simulated activation, verified rollback, idempotent restore and foreign mapping refusal")
 #endif
+for role in Role.allCases {
+    guard let pair = numberedEvents(role) else { preconditionFailure("Could not create test events") }
+    let expected = Int64(SpaceSnapshot.codes[role.rawValue - 1])
+    precondition(pair.down.getIntegerValueField(.keyboardEventKeycode) == expected)
+    precondition(pair.up.getIntegerValueField(.keyboardEventKeycode) == expected)
+    precondition(pair.down.type == .keyDown && pair.down.flags == .maskControl)
+    precondition(pair.up.type == .keyUp && pair.up.flags.isEmpty)
+}
+print("PASS  All numbered events release Control without posting any test input")
 let ordinary = (1...6).map { ["type": 0, "ManagedSpaceID": $0] }
 let keys = [18, 19, 20, 21, 23, 22]
 var shortcuts = [String: Record]()
@@ -265,4 +274,70 @@ print("PASS  Obsolete reads, expiry, dropped mismatched queues and ordered rapid
     let stops = Guide.steps.reduce([Role.mail]) { list, dir in list + [list.last!.step(dir)] }
     precondition(stops.map(\.rawValue) == [1, 2, 3, 4, 5, 6, 1, 6, 1])
     print("PASS  Setup guards, localized control matching, shortcut conflicts and bounded route")
+#endif
+
+#if GUIDED_SETUP
+    func exerciseRoute(failure: String? = nil) -> (Bool, Int) {
+        var queue = [() -> Void]()
+        var attempts = 0
+        var current = Role.mail
+        var requests = 0
+        var complete: Bool?
+        var samples = 0
+        let check = RouteCheck(
+            schedule: { delay, callback in
+                precondition(delay > 0)
+                queue.append(callback)
+            },
+            reading: { role in
+                samples += 1
+                if failure == "late-change" && samples == 3 { return nil }
+                return current == role ? requests : nil
+            },
+            post: { direction in
+                attempts += 1
+                if failure == "denied" { return false }
+                if failure == "lost" { return true }
+                // The app has to get another turn to dispatch the actual press.
+                queue.append {
+                    requests += failure == "extra" ? 2 : 1
+                    current = current.step(direction)
+                }
+                return true
+            },
+            trace: { _ in },
+            finish: { success, _ in
+                precondition(complete == nil)
+                complete = success
+            })
+        check.start()
+        if failure != "denied" { precondition(complete == nil && attempts == 1) }
+        while !queue.isEmpty { queue.removeFirst()() }
+        precondition(complete != nil)
+        return (complete!, attempts)
+    }
+    precondition(exerciseRoute() == (true, 8))
+    for bad in ["lost", "extra", "late-change", "denied"] {
+        precondition(exerciseRoute(failure: bad) == (false, 1))
+    }
+    print("PASS  Nonblocking round trip, missed and duplicate presses, late disagreement and refused input")
+#endif
+
+#if STANDARD_F3
+    for role in Role.allCases {
+        precondition(
+            SwitchLabel.roleForDisplay(enabled: true, ready: true, requested: role, confirmed: role) == role)
+        precondition(
+            SwitchLabel.roleForDisplay(enabled: false, ready: true, requested: role, confirmed: role) == nil)
+        precondition(
+            SwitchLabel.roleForDisplay(enabled: true, ready: false, requested: role, confirmed: role) == nil)
+        precondition(
+            SwitchLabel.roleForDisplay(enabled: true, ready: true, requested: nil, confirmed: role) == nil)
+        precondition(
+            SwitchLabel.roleForDisplay(
+                enabled: true, ready: true, requested: role, confirmed: role.step(.forward)) == nil)
+    }
+    print(
+        "PASS  Feedback only for confirmed requested destinations, with opt-out and no guess on an unknown Space"
+    )
 #endif

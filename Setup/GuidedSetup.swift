@@ -76,13 +76,17 @@ enum Guide {
         else { return nil }
         return live.ids
     }
-    static func begin() -> Bool {
+    static func begin(_ stage: GuideStage) -> Bool {
         guard unlockedConsole(), onlyBuiltInDisplay(), KeyboardMap.current() == KeyboardMap.f16,
             UserDefaults.standard.bool(forKey: "com.apple.keyboard.fnState"),
             let live = LiveSpace.read(), let full = fullScreenIDs(),
-            live.current == live.ids.first, !live.ids.isEmpty,
-            !FileManager.default.fileExists(atPath: setupFile.path)
+            live.current == live.ids.first, !live.ids.isEmpty
         else { return false }
+        if FileManager.default.fileExists(atPath: setupFile.path) {
+            guard stage == .access, let saved = Setup.load(), saved.original == KeyboardMap.f16,
+                saved.ids == live.ids, origin() != nil
+            else { return false }
+        }
         if !FileManager.default.fileExists(atPath: originalFile.path) {
             let state = SpaceSnapshot.read()
             guard live.ids.count == 1, state.ids == live.ids else { return false }
@@ -107,7 +111,7 @@ enum Guide {
         } catch { return false }
         reportFile = folder.appendingPathComponent(String(stage.rawValue.dropFirst(2)) + ".txt")
         mark("Checking \(stage.rawValue) at \(Date())")
-        guard begin() else {
+        guard begin(stage) else {
             mark("Stopped. Check the original desktop, display, keyboard and baseline.")
             return false
         }
@@ -615,49 +619,93 @@ extension Guide {
         down.flags = reverse ? [.maskSecondaryFn, .maskShift] : .maskSecondaryFn
         up.flags = []
         down.post(tap: .cghidEventTap)
-        pause(0.09)
         up.post(tap: .cghidEventTap)
         return true
     }
     static let steps: [Direction] = Array(repeating: .forward, count: 6) + [.reverse, .forward]
+
     static func checkCycle() {
         reportFile = folder.appendingPathComponent("cycle.txt")
         mark("Checking the six ordinary destinations and both wraps at \(Date())")
-        defer { NSApp.terminate(nil) }
         guard let base = origin(), let setup = Setup.load(), setup.original == KeyboardMap.f16,
             setup.ids.first == base.ordinary.first, let full = fullScreenIDs(), full == base.fullScreen,
             observed(.mail, setup, full) == 0
         else {
             mark("Stopped before the first press.")
+            NSApp.terminate(nil)
             return
         }
-        var current: Role = .mail
-        for direction in steps {
-            let target = current.step(direction)
-            guard let requests = observed(current, setup, full), handsOff(),
-                postStep(reverse: direction == .reverse)
-            else {
-                mark("Stopped before a press.")
-                return
-            }
-            pause(1.55)
-            let first = observed(target, setup, full)
-            pause(0.55)
-            guard first == requests + 1, observed(target, setup, full) == first else {
-                mark("Stopped after a mismatched read for desktop \(target.rawValue).")
+        let check = RouteCheck(
+            schedule: { delay, next in
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: next)
+            }, reading: { observed($0, setup, full) }, post: { postStep(reverse: $0 == .reverse) },
+            trace: mark,
+            finish: { success, lastTarget in
+                if success {
+                    mark("PASS cycle. Quitting to restore the original mapping.")
+                    NSApp.terminate(nil)
+                    return
+                }
                 let snap = SpaceSnapshot.read()
-                if safe, handsOff(), snap.fixed, snap.ids == setup.ids, snap.activeSlot != nil,
-                    snap.activeSlot != 1, snap.keys == Set(Role.allCases), fullScreenIDs() == full,
+                mark("Stopped. Last live desktop \(snap.activeSlot ?? 0).")
+                if let lastTarget, safe, handsOff(), snap.fixed, snap.ids == setup.ids,
+                    snap.activeSlot == lastTarget.rawValue, lastTarget != .mail,
+                    snap.keys == Set(Role.allCases), fullScreenIDs() == full,
                     KeyboardMap.current() == KeyboardMap.trial, sendNumberedShortcut(.mail)
                 {
-                    pause(1.8)
-                    mark("Origin confirmed \(SpaceSnapshot.read().activeSlot == 1).")
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.8) {
+                        mark("Origin confirmed \(SpaceSnapshot.read().activeSlot == 1).")
+                        NSApp.terminate(nil)
+                    }
+                } else {
+                    NSApp.terminate(nil)
                 }
-                return
-            }
-            current = target
-            mark("Verified \(current.label) on request \(requests + 1).")
+            })
+        check.start()
+    }
+}
+
+// Always return control to AppKit between a press and inspection. A nested
+// wait on the main queue can prevent hotkey callbacks from running at all.
+struct RouteCheck {
+    let schedule: (TimeInterval, @escaping () -> Void) -> Void
+    let reading: (Role) -> Int?
+    let post: (Direction) -> Bool
+    let trace: (String) -> Void
+    let finish: (Bool, Role?) -> Void
+
+    func start() {
+        step(0, from: .mail)
+    }
+
+    private func step(_ index: Int, from current: Role) {
+        guard reading(current) == index else {
+            trace("Stopped before request \(index+1).")
+            finish(false, nil)
+            return
         }
-        if current == .mail { mark("PASS cycle. Quitting to restore the original mapping.") }
+        guard index < Guide.steps.count else {
+            finish(current == .mail, nil)
+            return
+        }
+        let direction = Guide.steps[index]
+        let target = current.step(direction)
+        guard post(direction) else {
+            trace("Press unavailable.")
+            finish(false, nil)
+            return
+        }
+        schedule(1.6) {
+            let first = reading(target)
+            schedule(0.6) {
+                guard first == index + 1, reading(target) == first else {
+                    trace("Unconfirmed request \(index+1) to desktop \(target.rawValue).")
+                    finish(false, target)
+                    return
+                }
+                trace("Verified \(target.label) on request \(index+1).")
+                step(index + 1, from: target)
+            }
+        }
     }
 }

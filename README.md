@@ -11,7 +11,7 @@ A native macOS menu-bar helper for six ordinary Spaces on a MacBook’s built-in
 | 5 | 💼 5 Career Ops | Control-5 |
 | 6 | 🖥️ 6 Remote | Control-6 |
 
-The menu shows the emoji, number and name together. Its accessibility label spells out the position and role. The helper announces confirmed changes, leaves native desktop titles and animation settings alone, and never starts an app or a remote connection on entry. Existing windows stay on their desktops.
+The menu shows the emoji, number and name together. If the menu bar is hidden on ordinary desktops, move the pointer to the top edge or choose to hide the menu bar only in full screen in System Settings. Its accessibility label spells out the position and role. The helper announces confirmed changes, leaves native desktop titles and animation settings alone, and never starts an app or a remote connection on entry. Existing windows stay on their desktops.
 
 ## Before installing
 
@@ -43,6 +43,8 @@ Use a recent Apple Swift toolchain with the macOS SDK, iconutil and codesign. Th
 
 For the standard function-key build use the following commands instead. The setup check requires standard function keys to be enabled already. The six numbered destinations refer only to ordinary desktops. Full-screen app Spaces are skipped. Return to an ordinary desktop to resume cycling. The helper never moves a full-screen window.
 
+In the standard F3 build, a confirmed key press also shows the emoji, number and name for 1.4 seconds near the top of the screen. This makes adjacent empty desktops distinguishable. The label never takes focus or mouse clicks and has no animation. Turn off **Show a brief switch label** in the menu to hide it for this session. The label is ordinary on-screen feedback and may be visible in a screen share.
+
 ~~~sh
 ./scripts/build.sh --standard-f3 --test
 ./scripts/build.sh --standard-f3
@@ -72,9 +74,9 @@ open -W -g "$app" --args --guide-shortcuts
 "$app/Contents/MacOS/ND01Workspaces" --prepare
 ~~~
 
-The first stage records the original desktop, full-screen IDs, mapping, reordering and numbered shortcut state locally and requests approval. The next stages turn off automatic ordering, press the Mission Control add button up to five times and enable the six numbered shortcuts. The app checks for changes to the original desktop and full-screen IDs between actions. It cannot authorize itself or close a full-screen app. The setup stages stop once the final baseline exists. Skip the ordinary installer below after staging.
+The first stage records the original desktop, full-screen IDs, mapping, reordering and numbered shortcut state locally and requests approval. The next stages turn off automatic ordering, press the Mission Control add button up to five times and enable the six numbered shortcuts. The app checks for changes to the original desktop and full-screen IDs between actions. It cannot authorize itself or close a full-screen app. After the final baseline exists, only the permission check can be repeated, from the original first desktop and with the saved map. Skip the ordinary installer below after staging.
 
-An optional live diagnostic sends eight trial hotkeys from desktop 1, passes through all six desktops, checks both wraps and returns to 1. Leave the keyboard idle while it runs. It compares the actual destination with the menu and request counter, then quits to restore F16. Check `Guided/cycle.txt` and repeat preflight to verify restoration. After success, open the installed app normally.
+An optional live diagnostic sends eight trial hotkeys from desktop 1, passes through all six desktops, checks both wraps and returns to 1. Leave the keyboard idle while it runs. It returns control to the app between each press and two readings of the destination, menu and request counter. It then quits to restore F16. Check `Guided/cycle.txt` and repeat preflight to verify restoration. After success, open the installed app normally.
 
 ~~~sh
 open -W -g "$app" --args --check-cycle

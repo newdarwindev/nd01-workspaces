@@ -1,7 +1,88 @@
 import AppKit
 import Carbon.HIToolbox
 
+#if STANDARD_F3
+    // A transient confirmation for empty desktops. It never identifies a Space,
+    // takes focus, accepts input or survives the next desktop change.
+    final class SwitchLabel {
+        private var panel: NSPanel?
+        private(set) var enabled = true
+        private var generation = 0
+
+        static func roleForDisplay(enabled: Bool, ready: Bool, requested: Role?, confirmed: Role?) -> Role? {
+            guard enabled, ready, let requested, requested == confirmed else { return nil }
+            return requested
+        }
+
+        func toggle() {
+            enabled.toggle()
+            dismiss()
+        }
+
+        func dismiss() {
+            generation += 1
+            panel?.orderOut(nil)
+            panel = nil
+        }
+
+        func present(ready: Bool, requested: Role?, confirmed: Role?) {
+            guard
+                let role = Self.roleForDisplay(
+                    enabled: enabled, ready: ready, requested: requested, confirmed: confirmed),
+                unlockedConsole(), let screen = NSScreen.screens.first
+            else { return }
+            dismiss()
+            let stamp = generation
+            let field = NSTextField(labelWithString: role.label)
+            field.font = .systemFont(ofSize: 23, weight: .semibold)
+            field.alignment = .center
+            field.textColor = .labelColor
+            field.setAccessibilityElement(false)
+            field.sizeToFit()
+            let safe = screen.visibleFrame
+            let width = max(220, ceil(field.frame.width) + 56)
+            let height: CGFloat = 62
+            let frame = NSRect(
+                x: floor(safe.midX - width / 2), y: safe.maxY - height - 48, width: width, height: height)
+            guard safe.contains(frame) else { return }
+            let badge = NSPanel(
+                contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
+                backing: .buffered, defer: false)
+            badge.isOpaque = false
+            badge.backgroundColor = .clear
+            badge.ignoresMouseEvents = true
+            badge.hidesOnDeactivate = false
+            badge.hasShadow = true
+            badge.animationBehavior = .none
+            badge.level = .floating
+            badge.collectionBehavior = [.moveToActiveSpace, .transient, .ignoresCycle]
+            badge.isExcludedFromWindowsMenu = true
+            badge.setAccessibilityElement(false)
+            let view = NSView(frame: NSRect(origin: .zero, size: frame.size))
+            view.wantsLayer = true
+            view.layer?.cornerRadius = 16
+            view.layer?.backgroundColor = NSColor.windowBackgroundColor.cgColor
+            view.layer?.borderColor = NSColor.separatorColor.cgColor
+            view.layer?.borderWidth = NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 2 : 1
+            field.frame = NSRect(
+                x: 0, y: floor((height - field.frame.height) / 2), width: width, height: field.frame.height)
+            view.addSubview(field)
+            badge.contentView = view
+            panel = badge
+            badge.orderFrontRegardless()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { [weak self] in
+                guard let self, self.generation == stamp else { return }
+                self.dismiss()
+            }
+        }
+    }
+#endif
+
 final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    #if STANDARD_F3
+        private let switchLabel = SwitchLabel()
+        @objc private func toggleSwitchLabel() { switchLabel.toggle() }
+    #endif
     private let setup = Setup.load()
     private var order: [Int] { setup?.ids ?? [] }
     private var resumeWhenActive = false
@@ -135,6 +216,9 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @discardableResult private func stop() -> Bool {
+        #if STANDARD_F3
+            switchLabel.dismiss()
+        #endif
         waiting = false
         retry?.invalidate()
         retry = nil
@@ -183,6 +267,9 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func unknown(_ reason: String) {
+        #if STANDARD_F3
+            switchLabel.dismiss()
+        #endif
         generation += 1
         let snapshot = SpaceSnapshot.read()
         cycle.invalidate()
@@ -261,6 +348,9 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func changed() {
+        #if STANDARD_F3
+            switchLabel.dismiss()
+        #endif
         generation += 1
         menu.cancelTracking()
         let stamp = generation
@@ -300,6 +390,11 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         ? "F3 next  ·  Shift-F3 previous" : "Check keyboard access and shortcuts"
                 }
                 self.update(announce: true)
+                #if STANDARD_F3
+                    self.switchLabel.present(
+                        ready: self.running && self.cycle.ready, requested: expected,
+                        confirmed: self.cycle.confirmed)
+                #endif
             } else if !last {
                 self.sample(ticket: ticket, generation: stamp, round: round + 1)
             } else {
@@ -370,6 +465,10 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 && (cycle.confirmed == nil || cycle.confirmed == role)
         }
         menu.addItem(.separator())
+        #if STANDARD_F3
+            let feedback = add("Show a brief switch label", #selector(toggleSwitchLabel))
+            feedback.state = switchLabel.enabled ? .on : .off
+        #endif
         if running { add("Pause and restore original F3", #selector(pauseTrial)) }
         add(running ? "Quit and restore original F3" : "Quit ND01 Workspaces", #selector(quit))
     }

@@ -21,8 +21,8 @@ fi
 /usr/bin/codesign --verify --deep --strict "$source_app"
 binary="$source_app/Contents/MacOS/ND01Workspaces"
 if [[ "$stage_only" == 1 ]]; then
-  version="$(/usr/bin/plutil -extract CFBundleShortVersionString raw "$source_app/Contents/Info.plist")"
-  if [[ "$version" != 0.2.4 ]]; then
+  guided="$(/usr/bin/plutil -extract ND01GuidedSetup raw "$source_app/Contents/Info.plist" 2>/dev/null || true)"
+  if [[ "$guided" != true ]]; then
     echo 'This is not the guided setup build.' >&2
     exit 1
   fi

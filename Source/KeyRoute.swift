@@ -148,17 +148,22 @@ final class Hotkeys {
     }
 }
 
-// Invoked only for a deliberate registered hotkey press (or the next queued press).
-// No event tap, screen capture, clipboard access or keystroke monitor.
-func sendNumberedShortcut(_ target: Role) -> Bool {
+// Keep the Control flag on key-down only. Repeating it on key-up can leave
+// the system reporting a held modifier long after a queued desktop jump.
+func numberedEvents(_ target: Role) -> (down: CGEvent, up: CGEvent)? {
     let code = CGKeyCode(SpaceSnapshot.codes[target.rawValue - 1])
-    guard CGPreflightPostEventAccess(), let source = CGEventSource(stateID: .privateState),
+    guard let source = CGEventSource(stateID: .privateState),
         let down = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: true),
         let up = CGEvent(keyboardEventSource: source, virtualKey: code, keyDown: false)
-    else { return false }
+    else { return nil }
     down.flags = .maskControl
-    up.flags = .maskControl
-    down.post(tap: .cghidEventTap)
-    up.post(tap: .cghidEventTap)
+    up.flags = []
+    return (down, up)
+}
+
+func sendNumberedShortcut(_ target: Role) -> Bool {
+    guard CGPreflightPostEventAccess(), let pair = numberedEvents(target) else { return false }
+    pair.down.post(tap: .cghidEventTap)
+    pair.up.post(tap: .cghidEventTap)
     return true
 }
