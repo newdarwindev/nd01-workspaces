@@ -23,18 +23,42 @@ struct LiveSpace {
         return unsafeBitCast(ptr, to: Connection.self)
     }()
 
+    #if STANDARD_F3
+        // Keep full-screen windows separate. A full-screen destination, an
+        // unknown row type or an invalid ID disables ordinary desktop routing.
+        static func ordinaryRows(_ rows: [Record], excludingActive current: Int? = nil) -> [Record]? {
+            var seen = Set<Int>()
+            var result = [Record]()
+            for row in rows {
+                guard let id = row["ManagedSpaceID"] as? Int, id > 0,
+                    seen.insert(id).inserted, let type = row["type"] as? Int
+                else { return nil }
+                if type == 0 { result.append(row) } else if type != 4 || id == current { return nil }
+            }
+            return result
+        }
+    #endif
+
     static func parse(_ displays: [Record]) -> Self {
         guard displays.count == 1, let main = displays.first,
             let rows = main["Spaces"] as? [Record]
         else {
             return Self(ids: [], current: nil)
         }
-        let ids = rows.compactMap { ($0["type"] as? Int) == 0 ? $0["ManagedSpaceID"] as? Int : nil }
-        guard ids.count == rows.count, ids.allSatisfy({ $0 > 0 }), Set(ids).count == ids.count else {
-            return Self(ids: [], current: nil)
-        }
-        let current = main["Current Space"] as? Record
-        return Self(ids: ids, current: current?["ManagedSpaceID"] as? Int)
+        #if STANDARD_F3
+            let activeID = (main["Current Space"] as? Record)?["ManagedSpaceID"] as? Int
+            guard let ordinary = ordinaryRows(rows, excludingActive: activeID) else {
+                return Self(ids: [], current: nil)
+            }
+            return Self(ids: ordinary.compactMap { $0["ManagedSpaceID"] as? Int }, current: activeID)
+        #else
+            let ids = rows.compactMap { ($0["type"] as? Int) == 0 ? $0["ManagedSpaceID"] as? Int : nil }
+            guard ids.count == rows.count, ids.allSatisfy({ $0 > 0 }), Set(ids).count == ids.count else {
+                return Self(ids: [], current: nil)
+            }
+            let current = main["Current Space"] as? Record
+            return Self(ids: ids, current: current?["ManagedSpaceID"] as? Int)
+        #endif
     }
 
     static func read() -> Self? {

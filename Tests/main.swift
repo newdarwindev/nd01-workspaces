@@ -1,17 +1,30 @@
 import AppKit
 import Foundation
 
+#if STANDARD_F3
+    let original = KeyboardMap.f16
+#else
+    let original = KeyboardMap.f18
+#endif
 let raw = """
     RegistryID  Key  Value
     abc001   UserKeyMapping   (
-      {HIDKeyboardModifierMappingDst = 30064771181; HIDKeyboardModifierMappingSrc = 280379760050192;}
+      {HIDKeyboardModifierMappingDst = \(original); HIDKeyboardModifierMappingSrc = \(KeyboardMap.source);}
     )
     """
-precondition(KeyboardMap.parse(raw) == KeyboardMap.f18)
-precondition(KeyboardMap.parse(raw.replacingOccurrences(of: "181;", with: "182;")) == KeyboardMap.trial)
-precondition(KeyboardMap.parse(raw.replacingOccurrences(of: "181;", with: "183;")) == nil)
+#if STANDARD_F3
+    precondition(KeyboardMap.source == 30_064_771_132 && original == 30_064_771_179)
+#else
+    precondition(KeyboardMap.source == 280_379_760_050_192 && original == 30_064_771_181)
+#endif
+precondition(KeyboardMap.parse(raw) == original)
+precondition(
+    KeyboardMap.parse(raw.replacingOccurrences(of: String(original), with: "30064771182"))
+        == KeyboardMap.trial)
+precondition(
+    KeyboardMap.parse(raw.replacingOccurrences(of: String(original), with: "30064771183")) == nil)
 precondition(KeyboardMap.parse(raw + raw) == nil)
-precondition(KeyboardMap.parse(raw.replacingOccurrences(of: "192;", with: "198;")) == nil)
+precondition(KeyboardMap.parse(raw.replacingOccurrences(of: String(KeyboardMap.source), with: "99")) == nil)
 precondition(KeyboardMap.parse(raw.replacingOccurrences(of: ";}", with: ";extra=1;}")) == nil)
 precondition(KeyboardMap.parse("") == nil)
 let registry = "RegistryID  Key  Value\nabc002   UserKeyMapping   "
@@ -20,12 +33,51 @@ precondition(KeyboardMap.parse(registry + "( )") == KeyboardMap.stock)
 precondition(KeyboardMap.parse(registry + "()\n" + registry + "()") == nil)
 precondition(KeyboardMap.parse("UserKeyMapping (null)") == nil)
 precondition(KeyboardMap.parse(registry + "unknown") == nil)
-precondition(Setup(ids: Array(1...6), original: KeyboardMap.f18).valid)
+precondition(Setup(ids: Array(1...6), original: original).valid)
 precondition(Setup(ids: Array(1...6), original: KeyboardMap.stock).valid)
 precondition(!Setup(ids: Array(1...6), original: KeyboardMap.trial).valid)
 precondition(!Setup(ids: [1, 2, 3, 4, 4, 6], original: KeyboardMap.stock).valid)
 precondition(!Setup(ids: [0, 2, 3, 4, 5, 6], original: KeyboardMap.stock).valid)
 print("PASS  Guarded built-in mapping parser and device-specific baseline")
+#if TEST_HID
+    var actual = raw
+    var writes = 0
+    KeyboardMap.simulatedHID = { args in
+        if args == ["--get", "UserKeyMapping"] { return actual }
+        guard args.count == 2, args.first == "--set",
+            let data = args[1].data(using: .utf8),
+            let message = try? JSONSerialization.jsonObject(with: data) as? [String: [[String: Int]]],
+            let mappings = message["UserKeyMapping"], mappings.count <= 1
+        else { preconditionFailure("Invalid mapping command") }
+        writes += 1
+        if let row = mappings.first {
+            precondition(row["HIDKeyboardModifierMappingSrc"] == KeyboardMap.source && row.count == 2)
+            let destination = row["HIDKeyboardModifierMappingDst"]!
+            actual = raw.replacingOccurrences(of: String(original), with: String(destination))
+        } else {
+            actual = registry + "()"
+        }
+        return ""
+    }
+    for baseline in [original, KeyboardMap.stock] {
+        actual = baseline == original ? raw : registry + "(null)"
+        let prior = writes
+        precondition(KeyboardMap.current() == baseline)
+        precondition(KeyboardMap.change(from: baseline, to: KeyboardMap.trial, baseline: baseline))
+        precondition(KeyboardMap.current() == KeyboardMap.trial)
+        precondition(KeyboardMap.restore(baseline) && KeyboardMap.current() == baseline)
+        precondition(KeyboardMap.restore(baseline) && writes == prior + 2)
+    }
+    let previousWrites = writes
+    actual = raw + raw
+    precondition(!KeyboardMap.restore(original) && writes == previousWrites)
+    actual = raw.replacingOccurrences(of: String(original), with: "30064771180")
+    precondition(!KeyboardMap.restore(original) && writes == previousWrites)
+    actual = raw
+    precondition(!KeyboardMap.change(from: original, to: KeyboardMap.trial, baseline: KeyboardMap.trial))
+    precondition(writes == previousWrites)
+    print("PASS  Simulated activation, verified rollback, idempotent restore and foreign mapping refusal")
+#endif
 let ordinary = (1...6).map { ["type": 0, "ManagedSpaceID": $0] }
 let keys = [18, 19, 20, 21, 23, 22]
 var shortcuts = [String: Record]()
@@ -55,8 +107,26 @@ let reversed = Array(ordinary.reversed())
 precondition(snapshot(ordinary, 1, live: live(reversed, 1)).ids.isEmpty)
 precondition(snapshot(ordinary, 1, live: live(ordinary, 33)).activeSlot == nil)
 precondition(snapshot(ordinary + [ordinary[0]], 1).ids.isEmpty)
-precondition(snapshot(ordinary + [["type": 4, "ManagedSpaceID": 7]], 1).ids.isEmpty)
-precondition(snapshot(ordinary, 1, live: live(ordinary + [["type": 4, "ManagedSpaceID": 7]], 1)).ids.isEmpty)
+#if STANDARD_F3
+    var mixed: [Record] = ordinary
+    mixed.insert(["type": 4, "ManagedSpaceID": 41], at: 1)
+    mixed.append(["type": 4, "ManagedSpaceID": 42])
+    for pos in 1...6 {
+        let s = snapshot(mixed, 1, live: live(mixed, pos))
+        precondition(s.activeSlot == pos && s.ids == Array(1...6))
+    }
+    precondition(snapshot(mixed, 1, live: live(mixed, 41)).ids.isEmpty)
+    precondition(snapshot(mixed, 1, live: live(mixed, 42)).ids.isEmpty)
+    precondition(snapshot(mixed, 1).ids.isEmpty)
+    precondition(snapshot(mixed, 1, live: live(mixed, 900)).ids.isEmpty)
+    precondition(snapshot(mixed + [["type": 3, "ManagedSpaceID": 88]], 1, live: live(mixed, 1)).ids.isEmpty)
+    precondition(snapshot(mixed + [["type": 4, "ManagedSpaceID": 1]], 1, live: live(mixed, 1)).ids.isEmpty)
+    print("PASS  Standard F3/F16, interleaved full-screen apps and blocked ambiguous states")
+#else
+    precondition(snapshot(ordinary + [["type": 4, "ManagedSpaceID": 7]], 1).ids.isEmpty)
+    precondition(
+        snapshot(ordinary, 1, live: live(ordinary + [["type": 4, "ManagedSpaceID": 7]], 1)).ids.isEmpty)
+#endif
 precondition(snapshot(ordinary, 1, live: LiveSpace.parse([[:], [:]])).ids.isEmpty)
 precondition(!snapshot(ordinary, 1, fixed: false).fixed)
 var observation = Observation()

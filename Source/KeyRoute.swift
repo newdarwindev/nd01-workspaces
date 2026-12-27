@@ -2,27 +2,50 @@ import AppKit
 import Carbon.HIToolbox
 
 // Only one built-in Apple SPI keyboard is eligible. Reject external keyboards,
-// multiple matches and custom mapping lists. A stock key and an existing single
-// F3-to-F18 translation are the two supported starting states.
+// multiple matches and custom mapping lists. Accept a stock key or the exact
+// single translation for this build. Restore the original translation on quit.
 enum KeyboardMap {
     static let match =
         #"{"VendorID":1452,"PrimaryUsagePage":1,"PrimaryUsage":6,"Built-In":true,"Transport":"SPI"}"#
-    static let source = 0xff01_0000_0010
-    static let stock = 0
-    static let f18 = 0x7_0000_006d
+    #if STANDARD_F3
+        static let source = 0x7_0000_003c
+        static let stock = 0
+        static let f16 = 0x7_0000_006b
+    #else
+        static let source = 0xff01_0000_0010
+        static let stock = 0
+        static let f18 = 0x7_0000_006d
+    #endif
     static let trial = 0x7_0000_006e
 
+    private static var previous: Int {
+        #if STANDARD_F3
+            return f16
+        #else
+            return f18
+        #endif
+    }
+
+    #if TEST_HID
+        // Never invoke hidutil in the test executable.
+        static var simulatedHID: (([String]) -> String?)?
+    #endif
+
     private static func hid(_ args: [String]) -> String? {
-        let process = Process()
-        let out = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
-        process.arguments = ["property", "--matching", match] + args
-        process.standardOutput = out
-        process.standardError = FileHandle.nullDevice
-        do { try process.run() } catch { return nil }
-        let data = out.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        return process.terminationStatus == 0 ? String(data: data, encoding: .utf8) : nil
+        #if TEST_HID
+            return simulatedHID?(args)
+        #else
+            let process = Process()
+            let out = Pipe()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hidutil")
+            process.arguments = ["property", "--matching", match] + args
+            process.standardOutput = out
+            process.standardError = FileHandle.nullDevice
+            do { try process.run() } catch { return nil }
+            let data = out.fileHandleForReading.readDataToEndOfFile()
+            process.waitUntilExit()
+            return process.terminationStatus == 0 ? String(data: data, encoding: .utf8) : nil
+        #endif
     }
 
     static func parse(_ value: String) -> Int? {
@@ -41,7 +64,7 @@ enum KeyboardMap {
         guard rows.count == 1, let row = rows.first, row.count == 2,
             Int(row["HIDKeyboardModifierMappingSrc"] ?? "") == source,
             let destination = Int(row["HIDKeyboardModifierMappingDst"] ?? ""),
-            destination == f18 || destination == trial
+            destination == previous || destination == trial
         else { return nil }
         return destination
     }
@@ -51,7 +74,7 @@ enum KeyboardMap {
     }
 
     static func change(from: Int, to: Int, baseline: Int) -> Bool {
-        guard [stock, f18].contains(baseline),
+        guard [stock, previous].contains(baseline),
             (from == baseline && to == trial) || (from == trial && to == baseline),
             current() == from
         else { return false }
@@ -65,7 +88,7 @@ enum KeyboardMap {
     }
 
     static func restore(_ baseline: Int) -> Bool {
-        guard [stock, f18].contains(baseline) else { return false }
+        guard [stock, previous].contains(baseline) else { return false }
         if current() == baseline { return true }
         return change(from: trial, to: baseline, baseline: baseline)
     }

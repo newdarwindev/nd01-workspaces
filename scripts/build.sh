@@ -7,14 +7,18 @@ mkdir -p build
 work="$(mktemp -d "$PWD/build/work.XXXXXXXX")"
 trap 'rm -rf -- "$work"' EXIT
 common=(-swift-version 5 -warnings-as-errors -module-cache-path "$PWD/build/modules")
+if [[ "$#" -gt 0 && "$1" == "--standard-f3" ]]; then
+  common+=(-D STANDARD_F3)
+  shift
+fi
 sources=()
 for f in Source/*.swift; do
   if [[ "$f" != Source/main.swift ]]; then sources+=("$f"); fi
 done
-xcrun swiftc "${common[@]}" "${sources[@]}" Tests/main.swift -o "$work/tests"
+xcrun swiftc -D TEST_HID "${common[@]}" "${sources[@]}" Tests/main.swift -o "$work/tests"
 "$work/tests"
 if [[ "$#" -eq 1 && "$1" == "--test" ]]; then exit 0; fi
-if [[ "$#" -ne 0 ]]; then echo "Usage: scripts/build.sh [--test]" >&2; exit 64; fi
+if [[ "$#" -ne 0 ]]; then echo "Usage: scripts/build.sh [--standard-f3] [--test]" >&2; exit 64; fi
 app="$work/ND01 Workspaces.app"
 output="$PWD/build/ND01 Workspaces.app"
 if [[ -e "$output" ]]; then

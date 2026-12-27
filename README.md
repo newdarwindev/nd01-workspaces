@@ -15,14 +15,21 @@ The menu shows the emoji, number and name together. Its accessibility label spel
 
 ## Before installing
 
-This is an experimental, session-only helper for a single built-in display and an Apple internal SPI keyboard with the Mission Control key in the F3 position. Use the regular media-key mode. Disconnect external displays and exit full-screen mode for setup. Record your current settings first.
+This is an experimental, session-only helper for a single built-in display and an Apple internal SPI keyboard with the Mission Control key in the F3 position. Use the default build for media keys or the optional build for standard function keys. Disconnect external displays and start from an ordinary desktop. Record your current settings first.
 
 1. Open Mission Control and verify that you have exactly six ordinary desktops in the order you want. To add a desktop, use the plus button. Preserve existing desktops and their windows.
 2. In System Settings → Desktop & Dock → Mission Control, turn off automatic rearranging by recent use.
 3. In Keyboard → Keyboard Shortcuts → Mission Control, enable Switch to Desktop 1 through 6 with Control and the corresponding number. Keep Control-Up for the overview. Check for conflicting shortcuts.
 4. Try a direct shortcut and return to the original desktop. If the destination immediately changes again, investigate that behavior before relying on F3.
 
-The helper accepts an unmodified key map or a single built-in Mission Control key mapped to F18. Other maps and multiple matching devices cause setup to stop. The active trial uses F19 and Shift-F19 exclusively. Do not try the helper if another tool needs either shortcut.
+Choose the build that matches the existing keyboard configuration. Keep your original mode.
+
+| Build | Built-in F3 input | Supported original mapping | Full-screen apps |
+| --- | --- | --- | --- |
+| Default | Mission Control media key | Stock or a single mapping to F18 | Leave full screen before setup |
+| Standard F3 | Standard function key | Stock or a single mapping to F16 | Existing full-screen Spaces can remain separate |
+
+Other maps and multiple matching devices cause setup to stop. The active trial uses F19 and Shift-F19 exclusively. Do not try the helper if another tool needs either shortcut.
 
 ## Build and inspect
 
@@ -34,7 +41,15 @@ Use a recent Apple Swift toolchain with the macOS SDK, iconutil and codesign. Th
 "build/ND01 Workspaces.app/Contents/MacOS/ND01Workspaces" --preflight
 ~~~
 
-The tests use fixtures and send no keys. The full build tests again, generates the icon, signs the local app ad hoc and verifies its signature. Move an older build out of the build directory before rebuilding.
+For the standard function-key build use the following commands instead. The setup check requires standard function keys to be enabled already. The six numbered destinations refer only to ordinary desktops. Full-screen app Spaces are skipped. Return to an ordinary desktop to resume cycling. The helper never moves a full-screen window.
+
+~~~sh
+./scripts/build.sh --standard-f3 --test
+./scripts/build.sh --standard-f3
+"build/ND01 Workspaces.app/Contents/MacOS/ND01Workspaces" --preflight
+~~~
+
+The tests simulate mapping changes and restoration in memory. They send no keys and never run hidutil. The full build tests again, generates the icon, signs the local app ad hoc and verifies its signature. Move an older build out of the build directory before rebuilding.
 
 ## First launch
 

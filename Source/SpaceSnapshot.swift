@@ -20,7 +20,17 @@ struct SpaceSnapshot {
         let main =
             active.count == 1 && (active.first?["Display Identifier"] as? String) == "Main"
             ? active.first : nil
-        let items = main?["Spaces"] as? [Record] ?? []
+        #if STANDARD_F3
+            let all = main?["Spaces"] as? [Record] ?? []
+            let needsLivePosition = all.contains { $0["type"] as? Int == 4 }
+            let hasLivePosition =
+                live.flatMap { position in
+                    position.current.map { position.ids.contains($0) }
+                } ?? false
+            let items = needsLivePosition && !hasLivePosition ? [] : LiveSpace.ordinaryRows(all) ?? []
+        #else
+            let items = main?["Spaces"] as? [Record] ?? []
+        #endif
         let ordinary = items.filter { ($0["type"] as? Int) == 0 }
         let desktopIDs = ordinary.compactMap { $0["ManagedSpaceID"] as? Int }
         let valid =
@@ -47,6 +57,11 @@ struct SpaceSnapshot {
         func domain(_ name: String) -> Record {
             UserDefaults.standard.persistentDomain(forName: name) ?? [:]
         }
+        #if STANDARD_F3
+            if !UserDefaults.standard.bool(forKey: "com.apple.keyboard.fnState") {
+                return Self(spaces: [:], dock: [:], shortcuts: [:])
+            }
+        #endif
         return Self(
             spaces: domain("com.apple.spaces"), dock: domain("com.apple.dock"),
             shortcuts: domain("com.apple.symbolichotkeys"), live: LiveSpace.read())

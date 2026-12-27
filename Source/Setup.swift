@@ -1,5 +1,20 @@
 import AppKit
 
+private var originalTranslation: Int {
+    #if STANDARD_F3
+        return KeyboardMap.f16
+    #else
+        return KeyboardMap.f18
+    #endif
+}
+private var originalKeyName: String {
+    #if STANDARD_F3
+        return "F16"
+    #else
+        return "F18"
+    #endif
+}
+
 let home = FileManager.default.homeDirectoryForCurrentUser
 let support = home.appendingPathComponent("Library/Application Support/ND01 Workspaces")
 let statusFile = support.appendingPathComponent("status.json")
@@ -18,7 +33,7 @@ struct Setup: Codable, Equatable {
 
     var valid: Bool {
         ids.count == Role.allCases.count && ids.allSatisfy { $0 > 0 }
-            && Set(ids).count == ids.count && [KeyboardMap.stock, KeyboardMap.f18].contains(original)
+            && Set(ids).count == ids.count && [KeyboardMap.stock, originalTranslation].contains(original)
     }
 
     static func load(from url: URL = setupFile) -> Setup? {
@@ -42,7 +57,7 @@ struct Setup: Codable, Equatable {
         let prior = folder.appendingPathComponent("trial.json")
         if files.fileExists(atPath: prior.path) {
             let record = try JSONSerialization.jsonObject(with: Data(contentsOf: prior)) as? Record
-            guard record?["ids"] as? [Int] == value.ids, mapping == KeyboardMap.f18 else { return false }
+            guard record?["ids"] as? [Int] == value.ids, mapping == originalTranslation else { return false }
         }
         if files.fileExists(atPath: setupFile.path) { return load() == value }
         try files.createDirectory(
@@ -57,7 +72,7 @@ func preflight() -> Bool {
     let snapshot = SpaceSnapshot.read()
     let configuration = Setup.load()
     let mapping = KeyboardMap.current()
-    let known = mapping.map { [KeyboardMap.stock, KeyboardMap.f18].contains($0) } == true
+    let known = mapping.map { [KeyboardMap.stock, originalTranslation].contains($0) } == true
     let matches = configuration.map { $0.ids == snapshot.ids && $0.original == mapping } ?? false
     print(
         "One built-in screen:", onlyBuiltInDisplay(), "Ordinary desktops:", snapshot.ids.count,
@@ -67,7 +82,8 @@ func preflight() -> Bool {
         "Keyboard:",
         mapping == KeyboardMap.stock
             ? "standard"
-            : mapping == KeyboardMap.f18 ? "F18" : mapping == KeyboardMap.trial ? "F19" : "unrecognized")
+            : mapping == originalTranslation
+                ? originalKeyName : mapping == KeyboardMap.trial ? "F19" : "unrecognized")
     print("Local baseline:", configuration == nil ? "absent or invalid" : matches ? "matched" : "differs")
     return onlyBuiltInDisplay() && snapshot.fixed && snapshot.keys == Set(Role.allCases)
         && snapshot.ids.count == Role.allCases.count && known && (configuration == nil || matches)
