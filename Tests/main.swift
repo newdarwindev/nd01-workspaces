@@ -246,6 +246,11 @@ print("PASS  Obsolete reads, expiry, dropped mismatched queues and ordered rapid
     precondition(
         !Guide.orderLabel(
             "when switching to an application, switch to a space with open windows for the application"))
+    precondition(Guide.systemOwner("com.apple.WindowManager", "/System/Library/CoreServices/WindowManager.app"))
+    precondition(Guide.systemOwner("com.apple.dock", "/System/Library/CoreServices/Dock.app"))
+    precondition(!Guide.systemOwner("com.apple.WindowManager", "/Applications/WindowManager.app"))
+    precondition(!Guide.systemOwner("com.apple.dock", "/System/Library/CoreServices/WindowManager.app"))
+    precondition(!Guide.systemOwner("other", "/System/Library/CoreServices/Dock.app"))
     precondition(Guide.addLabel(Guide.clean("добавить Рабочий стол")))
     precondition(!Guide.addLabel(Guide.clean("удалить Рабочий стол")))
     for n in 1...6 {

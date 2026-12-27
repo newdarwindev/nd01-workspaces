@@ -150,6 +150,14 @@ private struct Control {
         guard AXUIElementCopyAttributeValue(ref, key as CFString, &data) == .success else { return nil }
         return data
     }
+    func belongs(to pid: pid_t) -> Bool {
+        var owner: pid_t = 0
+        return AXUIElementGetPid(ref, &owner) == .success && owner == pid
+    }
+    func related(_ key: String) -> Control? {
+        guard let obj = read(key), CFGetTypeID(obj) == AXUIElementGetTypeID() else { return nil }
+        return Control(obj as! AXUIElement)
+    }
     func text(_ key: String) -> String { read(key) as? String ?? "" }
     var role: String { text("AXRole") }
     var flag: Bool? { (read("AXValue") as? NSNumber)?.boolValue }
@@ -201,8 +209,13 @@ private struct Control {
     }
     static func matchToggle(_ nodes: [Control], _ label: (String) -> Bool) -> Control? {
         let toggles = nodes.filter { $0.toggle }
-        let direct = toggles.filter { $0.matches(label) }
+        let direct = toggles.filter {
+            $0.matches(label) || $0.related("AXTitleUIElement")?.matches(label) == true
+        }
         if !direct.isEmpty { return only(direct) }
+        let labels = nodes.filter { $0.role == "AXStaticText" && $0.matches(label) }
+        let linked = labels.flatMap { $0.elements("AXServesAsTitleForUIElements") }.filter { $0.toggle }
+        if !linked.isEmpty { return only(linked) }
         var found = [Control]()
         for row in nodes where ["AXRow", "AXGroup", "AXCell"].contains(row.role) {
             let group = row.nodes(4, limit: 40)
@@ -227,38 +240,114 @@ extension Guide {
         ["mc.spaces.add", "add desktop", "add a desktop", "добавить рабочий стол"].contains(s)
     }
 
-    private static func dockAdd() -> Control? {
-        guard let app = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.dock").first
-        else { return nil }
-        let root = Control(AXUIElementCreateApplication(app.processIdentifier))
-        let groups = root.children.filter { ["AXGroup", "AXWindow"].contains($0.role) }
-        return Control.only(
-            groups.flatMap { $0.nodes(7, limit: 220) }.filter {
-                $0.role == "AXButton" && $0.matches(addLabel)
-            })
+    // Newer versions of macOS put Mission Control in WindowManager. Legacy
+    // versions use the Dock. Only accessibility elements owned by either
+    // Apple process can be considered, even when looking up a point.
+    static let overviewOwners = ["com.apple.WindowManager", "com.apple.dock"]
+    static func systemOwner(_ id: String, _ path: String) -> Bool {
+        let roots = ["/System/Library/CoreServices/WindowManager.app", "/System/Library/CoreServices/Dock.app"]
+        return zip(overviewOwners, roots).contains { $0 == id && $1 == path }
+    }
+    private static func owners() -> [NSRunningApplication] {
+        overviewOwners.flatMap { name in
+            NSRunningApplication.runningApplications(withBundleIdentifier: name)
+                .filter { systemOwner(name, $0.bundleURL?.path ?? "") }
+        }
+    }
+    private static func overviewVisible() -> Bool {
+        guard
+            let windows = CGWindowListCopyWindowInfo(
+                [.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [Record]
+        else { return false }
+        return owners().contains { app in
+            let layers = windows.filter {
+                $0[kCGWindowOwnerPID as String] as? Int32 == app.processIdentifier
+            }.compactMap { $0[kCGWindowLayer as String] as? Int }
+            return layers.contains(14) && layers.contains(19)
+        }
+    }
+    private static func addButton(_ element: Control, _ pid: pid_t) -> Bool {
+        guard element.role == "AXButton", element.belongs(to: pid) else { return false }
+        if element.matches(addLabel) { return true }
+        return element.children.contains {
+            ["AXStaticText", "AXImage"].contains($0.role) && $0.matches(addLabel)
+        }
+    }
+    private static func addControl() -> Control? {
+        var candidates = [Control]()
+        for app in owners() {
+            let root = Control(AXUIElementCreateApplication(app.processIdentifier))
+            let nodes = root.nodes(12, limit: 520)
+            candidates += nodes.filter { addButton($0, app.processIdentifier) }
+        }
+        guard candidates.isEmpty else { return Control.only(candidates) }
+        guard overviewVisible() else { return nil }
+        // A collapsed Spaces bar can expose the named AX button only by
+        // hit-testing. Never click coordinates. Require the same owner, role
+        // and add label, and perform AXPress on the verified element.
+        let bounds = CGDisplayBounds(CGMainDisplayID())
+        for app in owners() {
+            let ax = AXUIElementCreateApplication(app.processIdentifier)
+            for x in [26, 48, 70, 94] {
+                for y in [24, 42, 66, 90] {
+                    var hit: AXUIElement?
+                    guard
+                        AXUIElementCopyElementAtPosition(
+                            ax, Float(bounds.maxX) - Float(x), Float(bounds.minY) + Float(y), &hit
+                        ) == .success, let hit
+                    else { continue }
+                    var node: Control? = Control(hit)
+                    for _ in 0..<4 {
+                        guard let item = node, item.belongs(to: app.processIdentifier) else { break }
+                        if addButton(item, app.processIdentifier) {
+                            candidates.append(item)
+                            break
+                        }
+                        node = item.related("AXParent")
+                    }
+                }
+            }
+        }
+        return Control.only(candidates)
+    }
+    private static func describeOverview() {
+        for app in owners() {
+            let root = Control(AXUIElementCreateApplication(app.processIdentifier))
+            let nodes = root.nodes(12, limit: 520)
+            let controls = nodes.filter { $0.role == "AXButton" }
+            let named = nodes.filter { $0.matches(addLabel) }.map { $0.role }
+            mark(
+                "Overview service \(app.bundleIdentifier ?? "unknown"), nodes \(nodes.count), buttons \(controls.count), matched roles \(named)."
+            )
+        }
     }
 
     static func addDesktops() -> Bool {
-        guard SpaceSnapshot.read().fixed, var prior = desktops(), dockAdd() == nil else { return false }
+        guard SpaceSnapshot.read().fixed, var prior = desktops() else { return false }
         if prior.count == 6 { return true }
         let launcher = URL(fileURLWithPath: "/System/Applications/Mission Control.app")
-        guard Bundle(url: launcher)?.bundleIdentifier == "com.apple.exposelauncher",
-            NSWorkspace.shared.open(launcher)
+        guard Bundle(url: launcher)?.bundleIdentifier == "com.apple.exposelauncher", !owners().isEmpty
         else { return false }
-        guard wait(6, { dockAdd() != nil }) else {
-            mark("Add Desktop button unavailable.")
-            return false
-        }
+        let opened = !overviewVisible() && addControl() == nil
+        if opened && !NSWorkspace.shared.open(launcher) { return false }
         defer {
-            if safe && dockAdd() != nil {
+            if opened && safe && (overviewVisible() || addControl() != nil) {
                 _ = NSWorkspace.shared.open(launcher)
-                pause(0.85)
+                pause(0.90)
             }
+        }
+        guard wait(6, { addControl() != nil }) else {
+            mark("Add Desktop button unavailable.")
+            describeOverview()
+            return false
         }
         pause(0.45)
         while prior.count < 6 {
-            guard desktops() == prior, SpaceSnapshot.read().fixed, let plus = dockAdd(), plus.press() else {
+            guard let plus = addControl(), desktops() == prior, SpaceSnapshot.read().fixed,
+                KeyboardMap.current() == KeyboardMap.f16, plus.press()
+            else {
                 mark("Stopped before adding a desktop.")
+                describeOverview()
                 return false
             }
             guard wait(4, { desktops()?.count == prior.count + 1 }), let next = desktops(),

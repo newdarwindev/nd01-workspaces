@@ -39,8 +39,8 @@ cp Source/Info.plist "$app/Contents/Info.plist"
 if [[ $guided == 1 ]]; then
   /usr/bin/plutil -replace NSAccessibilityUsageDescription -string \
     'Guide six-desktop setup in Mission Control and System Settings, check the route and switch desktops with F3 or Shift-F3.' "$app/Contents/Info.plist"
-  /usr/bin/plutil -replace CFBundleShortVersionString -string '0.2.3' "$app/Contents/Info.plist"
-  /usr/bin/plutil -replace CFBundleVersion -string '3' "$app/Contents/Info.plist"
+  /usr/bin/plutil -replace CFBundleShortVersionString -string '0.2.4' "$app/Contents/Info.plist"
+  /usr/bin/plutil -replace CFBundleVersion -string '4' "$app/Contents/Info.plist"
 fi
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
 xcrun swiftc "${common[@]}" Tests/Icon.swift -o "$work/icon"

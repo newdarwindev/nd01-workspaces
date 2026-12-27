@@ -103,7 +103,7 @@ In ordinary use the helper registers two hotkeys and posts a Control-number shor
 
 A missed jump drops queued presses and asks you to confirm the current role before resuming. When the location cannot be identified the menu shows **Workspace unknown**. Choose the role already open to confirm the label without moving. A new live reading must agree with the selection. If macOS cannot supply a live position, each change can require confirmation and the status command cannot independently verify a match. Check the layout and shortcuts before continuing if the app pauses. Never infer success from an attempted shortcut alone.
 
-The helper has no network client, event tap, screen capture, clipboard access, wallpaper markers or login service. Only the optional setup stages inspect the named controls in the Dock and System Settings. The setup file contains device-local desktop IDs. A local status file contains the current role, readiness, process ID and request count. Keep both files on that Mac.
+The helper has no network client, event tap, screen capture, clipboard access, wallpaper markers or login service. Only the optional setup stages inspect the named controls in System Settings and the system Mission Control host (WindowManager or the Dock). The setup uses window layer numbers to detect the overview and requires a named Add Desktop button owned by the system. It never clicks a screen coordinate. The setup file contains device-local desktop IDs. A local status file contains the current role, readiness, process ID and request count. Keep both files on that Mac.
 
 ## Check and restore
 
