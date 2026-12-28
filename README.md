@@ -11,11 +11,11 @@ A native macOS menu-bar helper for six ordinary Spaces on a MacBook’s built-in
 | 5 | 💼 5 Career Ops | Control-5 |
 | 6 | 🖥️ 6 Remote | Control-6 |
 
-The menu shows the emoji, number and name together. If the menu bar is hidden on ordinary desktops, move the pointer to the top edge or choose to hide the menu bar only in full screen in System Settings. Its accessibility label spells out the position and role. The helper announces confirmed changes, leaves native desktop titles and animation settings alone, and never starts an app or a remote connection on entry. Existing windows stay on their desktops.
+The menu shows the emoji, number and name together. If the menu bar is hidden on ordinary desktops, move the pointer to the top edge or choose to hide the menu bar only in full screen in System Settings. Its accessibility label spells out the position and role. The helper announces confirmed changes, leaves native desktop titles and animation settings alone, and never starts an app or a remote connection on entry. Switching itself leaves windows where they are. [Window placement and sign-in restoration](#optional-window-layout) are opt-in.
 
 ## Before installing
 
-This is an experimental, session-only helper for a single built-in display and an Apple internal SPI keyboard with the Mission Control key in the F3 position. Use the default build for media keys or the optional build for standard function keys. Disconnect external displays and start from an ordinary desktop. Record your current settings first.
+This is an experimental helper for a single built-in display and an Apple internal SPI keyboard with the Mission Control key in the F3 position. Use the default build for media keys or the optional build for standard function keys. Disconnect external displays and start from an ordinary desktop. Record your current settings first.
 
 1. Open Mission Control and verify that you have exactly six ordinary desktops in the order you want. To add a desktop, use the plus button. Preserve existing desktops and their windows.
 2. In System Settings → Desktop & Dock → Mission Control, turn off automatic rearranging by recent use.
@@ -51,7 +51,7 @@ In the standard F3 build, a confirmed key press also shows the emoji, number and
 "build/ND01 Workspaces.app/Contents/MacOS/ND01Workspaces" --preflight
 ~~~
 
-The tests simulate mapping changes and restoration in memory. They send no keys and never run hidutil. The full build tests again, generates the icon, signs the local app ad hoc and verifies its signature. Move an older build out of the build directory before rebuilding.
+The tests simulate keyboard mapping, login, placement, cancellation, timeouts and undo. The plan round trip uses a temporary directory. They send no keys and never run hidutil. The full build tests again, generates the icon, signs the local app ad hoc and verifies its signature. Move an older build out of the build directory before rebuilding.
 
 ## Optional one-time setup
 
@@ -99,13 +99,49 @@ Check the label before the first tap. The following command compares the running
 "$HOME/Applications/ND01 Workspaces.app/Contents/MacOS/ND01Workspaces" --status
 ~~~
 
+## Optional window layout
+
+The installed 0.3.0 app starts with an empty plan. All three controls are independent of the F3 and numbered shortcuts. You can use the switcher without creating a plan.
+
+1. Choose **Layout Settings…** from the menu bar. Choose **Add app…**, select the installed copy in an Applications folder, then choose a desktop and pane. **Save** records the choices on this Mac. Keep a desktop empty by leaving it without rules.
+2. Open a single ordinary window of an app you chose. Pick **Restore Layout** to arrange the open windows. **Undo Last Layout** becomes available for verified changes. It works in this session only, and skips windows that have moved, closed or been replaced. A failed or partial change may need manual recovery.
+3. To arrange a particular app’s new windows, check **On open**. ND01 waits for a stable, unique window, tries once and leaves later moves alone. **Pause new window placement** suspends this behavior. Some apps never report new windows to Accessibility.
+4. To run at sign-in, turn on **Start ND01 and restore at login**. Verify the login item in System Settings if prompted. **Reopen** is a separate permission for each supported app. Leaving every box unchecked starts only ND01 and arranges matching open windows. The signed Thunderbird and ChatGPT app identifiers are eligible. An app can restore its own previous session. ND01 passes no documents, URLs or commands.
+
+A rule identifies the app by its exact path and bundle identifier. It cannot distinguish profiles, tabs or documents. Leave mixed-use apps out of the plan. An app may have one rule. Panes on a desktop must be disjoint. Full-screen, minimized, hidden, ambiguous and unsupported windows stay in place. Chrome and Finder are excluded. The Remote desktop only accepts rules for existing windows with **On open** and **Reopen** off. ND01 never opens a remote connection.
+
+### What to expect
+
+Sign-in restoration needs a recognized login launch, an enabled login item and the current account’s local console login time. Startup counts toward the single **15-second** budget. Missing timing or a late start leaves the work for **Restore Layout**. Opening the app yourself cannot trigger sign-in launches. For a manual restore, the countdown starts when you choose the menu item.
+
+The floating panel shows the six roles, time left and the reason for any wait. Use **Cancel**, Escape with the panel focused or **Cancel restore** in the menu. At timeout, read the unresolved rows and choose **Done**. Cancelling or timing out stops further requests and suspends automatic placement until you resume it in the menu. macOS may finish opening an app it already accepted. ND01 never quits an app to undo a launch.
+
+Placement requires the original six desktops, an unlocked ordinary desktop, the built-in display and Accessibility access. ND01 checks a window’s current Space and frame again after each request. Cross-desktop movement uses optional, undocumented macOS interfaces in [LayoutAccess.swift](Source/LayoutAccess.swift). macOS may decline the move even with permission. If the panel asks for Mission Control, drag the window to its assigned desktop there, then choose **Restore Layout** to finish sizing. An app with a minimum window size may need a wider pane.
+
+### Local checks and removal
+
+Run the read-only status check on the installed copy. It prints login state and counts by role. A matching login state alone does not prove a successful restore.
+
+~~~sh
+helper="$HOME/Applications/ND01 Workspaces.app/Contents/MacOS/ND01Workspaces"
+"$helper" --layout-status
+~~~
+
+To remove sign-in behavior, turn off **Start ND01 and restore at login** and save. Clear **On open** or remove individual rules to stop future placement. If ND01 has already quit, the installed executable also accepts **--disable-login** or **--enable-login** for its own login item and the saved plan. Neither command opens the selected apps.
+
+Settings live in ~/Library/Application Support/ND01 Workspaces/Layout/plan-v1.json. Keep that file private. It contains app paths, identifiers, target panes and choices. Live window numbers and undo history stay in memory. ND01 does not use window titles to match rules. To test the editor and progress states without showing windows, run the following command from a graphical session.
+
+~~~sh
+ND01_CHECK_VIEWS=1 ./scripts/build.sh --test
+~~~
+
 ## How a switch is checked
 
 In ordinary use the helper registers two hotkeys and posts a Control-number shortcut only for a deliberate press. It checks the original order and direct shortcuts, then samples the current desktop twice. A Space-change notification alone does not identify a desktop. The saved current desktop preference can lag. The optional, undocumented read in [LiveSpace.swift](Source/LiveSpace.swift) checks the display’s ordered IDs and current ID. The app never writes to the Spaces database.
 
 A missed jump drops queued presses and asks you to confirm the current role before resuming. When the location cannot be identified the menu shows **Workspace unknown**. Choose the role already open to confirm the label without moving. A new live reading must agree with the selection. If macOS cannot supply a live position, each change can require confirmation and the status command cannot independently verify a match. Check the layout and shortcuts before continuing if the app pauses. Never infer success from an attempted shortcut alone.
 
-The helper has no network client, event tap, screen capture, clipboard access, wallpaper markers or login service. Only the optional setup stages inspect the named controls in System Settings and the system Mission Control host (WindowManager or the Dock). The setup uses window layer numbers to detect the overview and requires a named Add Desktop button owned by the system. It never clicks a screen coordinate. The setup file contains device-local desktop IDs. A local status file contains the current role, readiness, process ID and request count. Keep both files on that Mac.
+The helper has no network client, event tap, screen capture, clipboard access or wallpaper markers. Only the optional setup stages inspect the named controls in System Settings and the system Mission Control host (WindowManager or the Dock). The setup uses window layer numbers to detect the overview and requires a named Add Desktop button owned by the system. It never clicks a screen coordinate. The setup file contains device-local desktop IDs. A local status file contains the current role, readiness, process ID and request count. Keep both files on that Mac.
 
 ## Check and restore
 

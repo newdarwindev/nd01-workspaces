@@ -349,3 +349,8 @@ print("PASS  Obsolete reads, expiry, dropped mismatched queues and ordered rapid
         "PASS  Feedback only for confirmed requested destinations, with opt-out and no guess on an unknown Space"
     )
 #endif
+
+runRestoreProgressTests()
+try runLayoutCases()
+runLayoutControllerCases()
+if ProcessInfo.processInfo.environment["ND01_CHECK_VIEWS"] == "1" { runLayoutViewCases() }

@@ -102,6 +102,12 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var presses = 0
     private var term: DispatchSourceSignal?
     private var finishing = false
+    private var layouts: LayoutController?
+    private var loginLaunch = false
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        loginLaunch = LayoutLogin.isLogin(NSAppleEventManager.shared().currentAppleEvent)
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -129,6 +135,16 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
         term = signalSource
         initialRead()
         start()
+        if LayoutLogin.installed && !CommandLine.arguments.contains("--check-cycle") {
+            let controller = LayoutController()
+            layouts = controller
+            controller.prepare(
+                login: loginLaunch || LayoutLogin.isLogin(NSAppleEventManager.shared().currentAppleEvent)
+            ) { [weak self] in
+                guard let self else { return false }
+                return self.running && self.cycle.ready && self.cycle.pending == nil && !self.finishing
+            }
+        }
     }
 
     private func valid(_ snapshot: SpaceSnapshot) -> Bool {
@@ -213,9 +229,11 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
         running = true
         message = "F3 next  ·  Shift-F3 previous"
         initialRead()
+        layouts?.resume()
     }
 
     @discardableResult private func stop() -> Bool {
+        layouts?.pause()
         #if STANDARD_F3
             switchLabel.dismiss()
         #endif
@@ -261,6 +279,8 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         finishing = true
+        layouts?.shutdown()
+        layouts = nil
         if running { _ = stop() }
         hotkeys.remove()
         try? FileManager.default.removeItem(at: statusFile)
@@ -284,6 +304,7 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if running && KeyboardMap.current() != KeyboardMap.trial {
             running = false
             hotkeys.remove()
+            layouts?.pause()
             message = "Paused · keyboard changed after wake"
         }
         if running { changed() } else { initialRead() }
@@ -405,6 +426,7 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func update(announce: Bool = false) {
         guard let button = item?.button else { return }
+        if running, cycle.ready, cycle.pending == nil { layouts?.resumeWatching() }
         let title = cycle.label
         let spoken =
             cycle.confirmed.map { role in
@@ -455,6 +477,10 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
             add("Start F3 trial", #selector(start))
         }
         menu.addItem(.separator())
+        if let layouts {
+            layouts.addItems(to: menu, running: running)
+            menu.addItem(.separator())
+        }
         add("Confirm the current role without switching")
         for role in Role.allCases {
             let option = add(role.label, #selector(confirm(_:)))

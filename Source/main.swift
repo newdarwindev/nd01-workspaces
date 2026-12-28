@@ -1,6 +1,7 @@
 import AppKit
 
 let options = Array(CommandLine.arguments.dropFirst())
+if options == ["--layout-status"] { exit(LayoutLogin.report() ? 0 : 1) }
 if options == ["--status"] { exit(verifyStatus() ? 0 : 1) }
 if options == ["--preflight"] { exit(preflight() ? 0 : 1) }
 guard
@@ -9,6 +10,9 @@ guard
 else {
     print("ND01 Workspaces is already running. Quit from its menu first.")
     exit(1)
+}
+if options == ["--enable-login"] || options == ["--disable-login"] {
+    exit(LayoutLogin.configure(options == ["--enable-login"]) ? 0 : 1)
 }
 #if GUIDED_SETUP
     if let stage = GuideStage(options) {

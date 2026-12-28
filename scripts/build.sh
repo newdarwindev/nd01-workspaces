@@ -24,7 +24,7 @@ fi
 for f in Source/*.swift; do
   if [[ "$f" != Source/main.swift ]]; then sources+=("$f"); fi
 done
-xcrun swiftc -D TEST_HID "${common[@]}" "${sources[@]}" Tests/main.swift -o "$work/tests"
+xcrun swiftc -D TEST_HID "${common[@]}" "${sources[@]}" Tests/*Cases.swift Tests/main.swift -o "$work/tests"
 "$work/tests"
 if [[ "$#" -eq 1 && "$1" == "--test" ]]; then exit 0; fi
 if [[ "$#" -ne 0 ]]; then echo "Usage: scripts/build.sh [--standard-f3 [--with-setup]] [--test]" >&2; exit 64; fi
@@ -38,7 +38,7 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" "$work/AppIcon.iconset"
 cp Source/Info.plist "$app/Contents/Info.plist"
 if [[ $guided == 1 ]]; then
   /usr/bin/plutil -replace NSAccessibilityUsageDescription -string \
-    'Guide six-desktop setup in Mission Control and System Settings, check the route and switch desktops with F3 or Shift-F3.' "$app/Contents/Info.plist"
+    'Guide six-desktop setup, switch with F3 and arrange the approved windows in your layout.' "$app/Contents/Info.plist"
   /usr/bin/plutil -insert ND01GuidedSetup -bool true "$app/Contents/Info.plist"
 fi
 /usr/bin/plutil -lint "$app/Contents/Info.plist"
