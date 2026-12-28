@@ -64,6 +64,7 @@ struct LayoutRule: Codable, Equatable, Identifiable {
     var pane: LayoutPane
     var onCreate: Bool
     var atLogin: Bool
+    var allowsDrag: Bool? = nil
 
     var id: String { bundleID }
     var url: URL { URL(fileURLWithPath: path, isDirectory: true) }
@@ -75,12 +76,35 @@ struct LayoutRule: Codable, Equatable, Identifiable {
         role != .remote
             && ["org.mozilla.thunderbird", "com.openai.codex", "com.openai.chat"].contains(bundleID)
     }
+
+    private static let dragExcludedBundleIDs: Set<String> = [
+        // Terminals and terminal-like applications.
+        "com.apple.terminal", "net.kovidgoyal.kitty", "com.googlecode.iterm2", "org.alacritty",
+        "com.github.wez.wezterm", "com.mitchellh.ghostty", "dev.warp.warp-stable", "co.zeit.hyper",
+        // Screen sharing, remote desktop and remote support clients.
+        "com.apple.screensharing", "com.microsoft.rdc.macos", "com.p5sys.jump.mac.viewer",
+        "com.edovia.screens5", "com.teamviewer.teamviewer", "com.philandro.anydesk",
+        "com.realvnc.vncviewer", "com.carriez.rustdesk", "com.parallels.desktop.console",
+        "com.nomachine.nxplayer", "com.citrix.receiver.nomas",
+        // System navigation, browser windows, and this app.
+        "com.apple.finder", "com.google.chrome", "local.nd01.workspaces.pro",
+        "com.apple.preview",
+    ]
+
+    var canDrag: Bool {
+        guard role != nil, role != .remote else { return false }
+        return !Self.dragExcludedBundleIDs.contains(bundleID.lowercased())
+    }
+
+    var dragEnabled: Bool { allowsDrag == true && canDrag }
+
     var isValid: Bool {
         guard role != nil, !bundleID.isEmpty, bundleID.utf8.count < 256, path.utf8.count < 2048,
             !bundleID.contains("/"), !bundleID.contains(where: { $0.isWhitespace }),
             !path.contains(where: { $0.isNewline || $0.asciiValue == 0 }),
             path.hasPrefix("/"), url.pathExtension == "app", url.standardizedFileURL.path == path,
             !name.isEmpty, !atLogin || mayLaunch, !onCreate || role != .remote,
+            allowsDrag != true || canDrag,
             !["com.apple.finder", "com.google.Chrome", "local.nd01.workspaces.pro"].contains(bundleID)
         else { return false }
         let allowed = [

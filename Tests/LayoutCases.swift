@@ -4,6 +4,7 @@ import Foundation
 import ServiceManagement
 
 func runLayoutCases() throws {
+    checkLayoutAdjustments()
     let area = CGRect(x: 0, y: 32, width: 1800, height: 1131)
     let id = LayoutWindowID(pid: 17, number: 11)
     let other = LayoutWindowID(pid: 17, number: 12)
@@ -90,7 +91,7 @@ func runLayoutCases() throws {
     let additional = windowRow(sample(2, initial.frame, other))
     precondition(LayoutAccess.classify([ordinary, panel], pid: id.pid) { _ in 2 } == .found(initial))
     precondition(LayoutAccess.classify([ordinary], pid: id.pid + 1) { _ in 2 } == .noWindow)
-    if case .blocked = LayoutAccess.classify([ordinary, additional], pid: id.pid, membership: { _ in 2 }) {
+    if case .excluded = LayoutAccess.classify([ordinary, additional], pid: id.pid, membership: { _ in 2 }) {
     } else {
         preconditionFailure("More than one ordinary window must be rejected")
     }
@@ -100,6 +101,14 @@ func runLayoutCases() throws {
             preconditionFailure("An unknown or full-screen membership must block placement")
         }
     }
+    let excluded = LayoutRun([rule, second], trigger: .login, started: 0)
+    _ = excluded.receive(0, .excluded("Multiple windows"), area: area, now: 1)
+    _ = excluded.receive(1, .excluded("Minimized"), area: area, now: 1.5)
+    let skipped = RestoreDisplay(run: excluded, now: 2)
+    precondition(
+        !excluded.isRunning && skipped.heading.contains("skipped") && skipped.lines[0].contains("Multiple"))
+    precondition(excluded.recovery.isEmpty && !skipped.launchRequested)
+    precondition(LayoutLogin.counts(plan, in: area) { _ in .excluded("Hidden") }[0].contains("excluded 1"))
     let vacant = LayoutRun([rule], trigger: .manual, started: 0)
     precondition(
         vacant.receive(0, .noWindow, area: area, now: 1) == nil && vacant.progress.outcome == .restored)
@@ -259,4 +268,86 @@ func runLayoutCases() throws {
     precondition(LayoutLogin.isLogin(open))
     precondition(LayoutClock.now <= LayoutClock.now)
     print("PASS  Login event required, verified console time includes app startup, invalid dates rejected")
+}
+
+private func checkLayoutAdjustments() {
+    let id = LayoutWindowID(pid: 180, number: 120)
+    let start = CGRect(x: 70, y: 723, width: 450, height: 332)
+    let goal = CGRect(x: 1117, y: 48, width: 422, height: 583)
+    let original = LayoutMatch(id: id, desktop: 2, frame: start)
+    let target = LayoutMatch(id: id, desktop: 2, frame: goal)
+    let rule = LayoutRule(
+        bundleID: "example.reader", path: "/Applications/Reader.app", desktop: 2, pane: .upperRight,
+        onCreate: true, atLogin: false)
+    let notification = LayoutCreation(id: id, frame: start, desktop: nil)
+    precondition(notification.sameWindow(.found(original), dragged: false) == original)
+    precondition(notification.sameWindow(.found(original), dragged: true) == nil)
+    precondition(notification.sameWindow(.absent, dragged: false) == nil)
+    precondition(notification.sameWindow(.found(target), dragged: false) == nil)
+    precondition(
+        LayoutCreation(id: id, frame: start, desktop: 1).sameWindow(.found(original), dragged: false) == nil)
+    let wrong = LayoutMatch(id: LayoutWindowID(pid: 181, number: 120), desktop: 2, frame: start)
+    precondition(notification.sameWindow(.found(wrong), dragged: false) == nil)
+    for scenario in ["success", "cancel", "refused", "changed", "expired", "wrong", "failResize"] {
+        var live = original
+        var writes = [LayoutAdjustment]()
+        var checkpoints = [LayoutMatch]()
+        let run = LayoutRun([rule], trigger: .manual, started: 0)
+        let area = CGRect(x: 0, y: 28, width: 1800, height: 1141)
+        _ = run.receive(0, .found(original), area: area, now: 1)
+        let error = LayoutAdjustment.perform(
+            from: original, to: goal, read: { live },
+            allowed: {
+                if scenario == "cancel" && writes.count == 1 { run.cancel(3) }
+                if scenario == "expired" && writes.count == 2 { _ = run.permits(15) }
+                return run.isRunning
+            },
+            write: { action in
+                writes.append(action)
+                var rect = live.frame
+                switch action {
+                case .size(let size):
+                    if scenario == "failResize" { return false }
+                    rect.size = size
+                    rect.size.height = min(size.height, area.maxY - rect.minY)
+                    if scenario == "changed" { rect.origin.x += 10 }
+                case .position(let point):
+                    if scenario == "refused" { return false }
+                    rect.origin = point
+                }
+                live = LayoutMatch(id: scenario == "wrong" ? wrong.id : id, desktop: 2, frame: rect)
+                return true
+            },
+            checkpoint: { match in
+                checkpoints.append(match)
+                run.checkpoint(0, match)
+            })
+        if scenario == "success" {
+            precondition(live == target && error == nil && checkpoints.count == 3)
+            precondition(
+                writes == [.size(CGSize(width: 422, height: 332)), .position(goal.origin), .size(goal.size)])
+            precondition(checkpoints.first?.frame.height == 332)
+        } else {
+            precondition(error != nil)
+            run.block(0, "Interrupted", now: 4)
+            if ["wrong", "changed", "failResize"].contains(scenario) {
+                precondition(writes.count == 1 && checkpoints.isEmpty && run.recovery.isEmpty)
+            } else {
+                precondition(run.recovery.count == 1 && run.recovery.first?.before == original)
+                precondition(run.recovery.first?.after == live)
+                precondition(RestoreDisplay(run: run, now: 5).pendingChange)
+                precondition(writes.count == (scenario == "cancel" ? 1 : 2))
+                let undo = LayoutRun([rule], trigger: .undo(run.recovery), started: 10)
+                precondition(
+                    undo.receive(0, .found(live), area: area, now: 11) == .place(live, desktop: 2, frame: start)
+                )
+                let changed = LayoutRun([rule], trigger: .undo(run.recovery), started: 10)
+                precondition(
+                    changed.receive(0, .found(target), area: area, now: 11) == nil && changed.entries[0].locked)
+            }
+        }
+    }
+    print(
+        "PASS  Creation before visibility, edge-clamped growth, partial undo, interruption and changed identity"
+    )
 }

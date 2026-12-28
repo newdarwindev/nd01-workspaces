@@ -325,6 +325,7 @@ final class Trial: NSObject, NSApplicationDelegate, NSMenuDelegate {
             cycle.up(.f19)
             return
         }
+        if layouts?.interruptTransfer() == true { return }
         let snapshot = SpaceSnapshot.read()
         guard unlockedConsole(), CGPreflightPostEventAccess(), valid(snapshot) else {
             unknown("Paused · check keyboard access, desktop order and shortcuts")

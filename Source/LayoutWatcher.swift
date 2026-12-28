@@ -1,6 +1,21 @@
 import AppKit
 import ApplicationServices
 
+// An AX notification can precede the window list. Keep the identity and
+// geometry from that event. Never substitute another window that appeared.
+struct LayoutCreation {
+    let id: LayoutWindowID
+    let frame: CGRect
+    let desktop: Int?
+
+    func sameWindow(_ observation: LayoutObservation, dragged: Bool) -> LayoutMatch? {
+        guard !dragged, case .found(let live) = observation, live.id == id, live.frame == frame,
+            desktop == nil || desktop == live.desktop
+        else { return nil }
+        return live
+    }
+}
+
 // Subscribe only to window-creation notifications from opted-in applications.
 // Never re-apply a rule because a person resized a window or changed desktop.
 final class LayoutWatcher {
@@ -109,10 +124,30 @@ final class LayoutWatcher {
             let number = LayoutAccess.number(element)
         else { return }
         let window = LayoutWindowID(pid: pid, number: number)
-        guard !seen.contains(window), LayoutAccess.idle, let context = LayoutAccess.Context.read(),
-            case .found(let live) = LayoutAccess.observe(rule, context), live.id == window
+        guard !seen.contains(window), let context = LayoutAccess.Context.read() else { return }
+        let current = LayoutAccess.observe(rule, context)
+        if case .found(let live) = current, live.id == window {
+            notify(rule, live)
+            return
+        }
+        guard current == .noWindow || current == .unknownDesktop,
+            let frame = LayoutAccess.bounds(element)
         else { return }
-        notify(rule, live)
+        let event = LayoutCreation(
+            id: window, frame: frame,
+            desktop: LayoutAccess.desktop(number, order: context.order))
+        let ticket = generation
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { [weak self] in
+            guard let self, self.generation == ticket, self.observations[pid] != nil,
+                !self.seen.contains(window), !app.isTerminated, context.stillValid
+            else { return }
+            let dragged =
+                CGEventSource.secondsSinceLastEventType(
+                    .hidSystemState, eventType: .leftMouseDragged) <= 0.25
+            guard let live = event.sameWindow(LayoutAccess.observe(rule, context), dragged: dragged)
+            else { return }
+            self.notify(rule, live)
+        }
     }
 
     private func notify(_ rule: LayoutRule, _ sample: LayoutMatch) {

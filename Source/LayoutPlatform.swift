@@ -24,6 +24,7 @@ struct LayoutPlatform {
 
     var panels: LayoutPresenting = LayoutPanels()
     var watcher: CreationWatching = LayoutWatcher()
+    var driver: (DragRequest) -> DragDriving = LayoutPointer.init
     var now: () -> TimeInterval = { LayoutClock.now }
     var unlocked: () -> Bool = unlockedConsole
     var trusted: () -> Bool = { AXIsProcessTrusted() }
@@ -39,5 +40,6 @@ struct LayoutPlatform {
     var context: () -> Context? = Context.read
     var observe: (LayoutRule, Context) -> LayoutObservation = LayoutAccess.observe
     var launch: (LayoutRule, Context, @escaping () -> Bool, @escaping () -> Void) -> Bool = LayoutAccess.launch
-    var place: (LayoutRule, LayoutMatch, Int, CGRect, Context, () -> Bool) -> String? = LayoutAccess.apply
+    var place: (LayoutRule, LayoutMatch, Int, CGRect, Context, () -> Bool, (LayoutMatch) -> Void) -> String? =
+        LayoutAccess.apply
 }

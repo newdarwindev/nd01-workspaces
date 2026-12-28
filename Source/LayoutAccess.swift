@@ -6,7 +6,10 @@ enum LayoutObservation: Equatable {
     case absent
     case noWindow
     case blocked(String)
+    case excluded(String)
     case found(LayoutMatch)
+
+    static let unknownDesktop = Self.blocked("Full screen or unknown desktop")
 }
 
 // All window references are scoped to the live process. Look up the PID, path,
@@ -42,7 +45,6 @@ struct LayoutAccess {
     private typealias Connection = @convention(c) () -> Int32
     private typealias WindowNumber = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> Int32
     private typealias CopySpaces = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
-    private typealias MoveWindow = @convention(c) (Int32, CFArray, UInt64) -> Void
     private static func symbol<T>(_ name: String, _ type: T.Type) -> T? {
         guard let value = dlsym(UnsafeMutableRawPointer(bitPattern: -2), name) else { return nil }
         return unsafeBitCast(value, to: type)
@@ -50,7 +52,6 @@ struct LayoutAccess {
     private static let connection = symbol("CGSMainConnectionID", Connection.self)
     private static let copySpaces = symbol("CGSCopySpacesForWindows", CopySpaces.self)
     private static let windowNumber = symbol("_AXUIElementGetWindow", WindowNumber.self)
-    private static let moveWindow = symbol("SLSMoveWindowsToManagedSpace", MoveWindow.self)
 
     static func number(_ element: AXUIElement) -> UInt32? {
         var number: UInt32 = 0
@@ -68,6 +69,29 @@ struct LayoutAccess {
     }
 
     static func observe(_ rule: LayoutRule, _ context: Context) -> LayoutObservation {
+        let value = locate(rule, context)
+        guard case .found(let match) = value else { return value }
+        // Even an already aligned window must be an ordinary, usable one.
+        guard AXIsProcessTrusted() else { return .blocked("Check window access") }
+        guard let item = element(for: match) else {
+            // Some apps expose AX windows only on the foreground desktop.
+            // Geometry on another ordinary desktop can be read without
+            // activation. All actual writes still require a fresh AX match.
+            return match.desktop == context.active ? .blocked("Check window access") : value
+        }
+        if attribute(item, kAXMinimizedAttribute) as Bool? == true {
+            return .excluded("Minimized")
+        }
+        if attribute(item, "AXFullScreen") as Bool? == true {
+            return .excluded("Full screen")
+        }
+        guard attribute(item, kAXSubroleAttribute) as String? == kAXStandardWindowSubrole,
+            attribute(item, kAXModalAttribute) as Bool? != true, noSheets(item)
+        else { return .excluded("Dialog or nonstandard window") }
+        return value
+    }
+
+    static func locate(_ rule: LayoutRule, _ context: Context) -> LayoutObservation {
         guard rule.isValid else { return .blocked("Check the app rule") }
         let apps = NSRunningApplication.runningApplications(withBundleIdentifier: rule.bundleID)
             .filter { !$0.isTerminated }
@@ -75,7 +99,8 @@ struct LayoutAccess {
         guard apps.count == 1, rule.matches(app.bundleURL, identifier: app.bundleIdentifier) else {
             return .blocked("Check the installed copy")
         }
-        guard !app.isHidden, app.isFinishedLaunching else { return .blocked("Hidden or starting") }
+        guard app.isFinishedLaunching else { return .blocked("Still starting") }
+        guard !app.isHidden else { return .excluded("Hidden") }
         guard
             let rows = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements], kCGNullWindowID)
                 as? [Record]
@@ -95,15 +120,15 @@ struct LayoutAccess {
             return (id, frame)
         }
         guard let (number, frame) = windows.first else { return .noWindow }
-        guard windows.count == 1 else { return .blocked("Multiple windows · left in place") }
+        guard windows.count == 1 else { return .excluded("Multiple windows") }
         guard let slot = membership(number), Role(rawValue: slot) != nil else {
-            return .blocked("Full screen or unknown desktop")
+            return .unknownDesktop
         }
         let id = LayoutWindowID(pid: pid, number: number)
         return .found(LayoutMatch(id: id, desktop: slot, frame: frame))
     }
 
-    private static func attribute<T>(_ item: AXUIElement, _ name: String) -> T? {
+    static func attribute<T>(_ item: AXUIElement, _ name: String) -> T? {
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(item, name as CFString, &value) == .success else { return nil }
         return value as? T
@@ -121,14 +146,21 @@ struct LayoutAccess {
             || (status == .success && (children as? [AXUIElement])?.isEmpty == true)
     }
 
-    private static func eligible(_ match: LayoutMatch) -> AXUIElement? {
+    static func element(for match: LayoutMatch) -> AXUIElement? {
         let app = AXUIElementCreateApplication(match.id.pid)
-        AXUIElementSetMessagingTimeout(app, 0.09)
+        AXUIElementSetMessagingTimeout(app, 0.18)
         guard let list: [AXUIElement] = attribute(app, kAXWindowsAttribute),
             let item = list.first(where: { number($0) == match.id.number })
         else { return nil }
-        AXUIElementSetMessagingTimeout(item, 0.08)
-        guard attribute(item, kAXSubroleAttribute) as String? == kAXStandardWindowSubrole,
+        AXUIElementSetMessagingTimeout(item, 0.14)
+        return item
+    }
+
+    static func eligible(_ match: LayoutMatch, retained: AXUIElement? = nil) -> AXUIElement? {
+        var pid: pid_t = 0
+        guard let item = retained ?? element(for: match), AXUIElementGetPid(item, &pid) == .success,
+            pid == match.id.pid, number(item) == match.id.number,
+            attribute(item, kAXSubroleAttribute) as String? == kAXStandardWindowSubrole,
             attribute(item, kAXMinimizedAttribute) as Bool? == false,
             attribute(item, "AXFullScreen") as Bool? != true,
             attribute(item, kAXModalAttribute) as Bool? != true, noSheets(item),
@@ -145,44 +177,61 @@ struct LayoutAccess {
             }
     }
 
+    static func bounds(_ element: AXUIElement) -> CGRect? {
+        guard let p: AXValue = attribute(element, kAXPositionAttribute),
+            let s: AXValue = attribute(element, kAXSizeAttribute)
+        else { return nil }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        guard AXValueGetValue(p, .cgPoint, &point), AXValueGetValue(s, .cgSize, &size),
+            size.width > 0, size.height > 0
+        else { return nil }
+        return CGRect(origin: point, size: size)
+    }
+
     static func apply(
         _ rule: LayoutRule, from match: LayoutMatch, to destination: Int, frame: CGRect,
-        in context: Context, allowed: () -> Bool
+        in context: Context, allowed: () -> Bool, checkpoint: (LayoutMatch) -> Void = { _ in }
     ) -> String? {
+        guard match.desktop == destination else { return "Move to desktop \(destination) in Mission Control" }
         guard (1...6).contains(destination), context.order.count == 6, context.work.contains(frame),
             AXIsProcessTrusted(), idle, allowed(), let element = eligible(match)
         else { return "Needs a single accessible, movable window" }
 
-        func valid(_ requireSameFrame: Bool) -> Bool {
+        func live() -> LayoutMatch? {
             guard AXIsProcessTrusted(), idle, context.stillValid, number(element) == match.id.number,
-                case .found(let fresh) = observe(rule, context), fresh.id == match.id,
-                fresh.desktop == match.desktop, !requireSameFrame || fresh.frame == match.frame
-            else { return false }
-            return allowed()
+                case .found(let fresh) = locate(rule, context), fresh.id == match.id,
+                fresh.desktop == match.desktop, let rect = bounds(element)
+            else { return nil }
+            return LayoutMatch(id: match.id, desktop: match.desktop, frame: rect)
         }
-        if match.desktop != destination {
-            guard let moveWindow, let cid = connection?(), cid > 0, valid(true) else {
-                return "Move to desktop \(destination) in Mission Control"
-            }
-            // This is a request. Only a separate membership read can confirm it.
-            moveWindow(
-                cid, [NSNumber(value: match.id.number)] as CFArray, UInt64(context.order[destination - 1]))
-            return nil
-        }
-
-        var size = frame.size
-        var origin = frame.origin
-        guard let extent = AXValueCreate(.cgSize, &size), let position = AXValueCreate(.cgPoint, &origin),
-            valid(true)
-        else { return "Window changed · left in place" }
-        if match.frame.size != frame.size {
-            guard AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, extent) == .success
-            else { return "App refused this size" }
-        }
-        guard valid(false),
-            AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, position) == .success
-        else { return "Could not place window" }
-        return nil
+        return LayoutAdjustment.perform(
+            from: match, to: frame, read: live, allowed: allowed,
+            write: { change in
+                switch change {
+                case .size(var size):
+                    guard let value = AXValueCreate(.cgSize, &size) else { return false }
+                    return AXUIElementSetAttributeValue(element, kAXSizeAttribute as CFString, value)
+                        == .success
+                case .position(var point):
+                    guard let value = AXValueCreate(.cgPoint, &point) else { return false }
+                    return AXUIElementSetAttributeValue(element, kAXPositionAttribute as CFString, value)
+                        == .success
+                }
+            }, checkpoint: checkpoint,
+            settle: {
+                // Native window geometry can briefly report an intermediate
+                // animation frame. Keep the main loop available for Cancel.
+                let end = LayoutClock.now + 0.85
+                var previous: LayoutMatch?
+                repeat {
+                    RunLoop.main.run(until: Date().addingTimeInterval(0.10))
+                    guard allowed() else { return }
+                    let latest = live()
+                    if let previous, previous == latest { return }
+                    previous = latest
+                } while LayoutClock.now < end
+            })
     }
 
     // The owner-selected identifier and exact path must still point to a

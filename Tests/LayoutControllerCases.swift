@@ -6,6 +6,7 @@ private final class LayoutSimulation: LayoutPresenting, CreationWatching {
     var onCreate: ((LayoutRule, LayoutMatch) -> Void)?
     var listeners = [LayoutRule]()
     var starts = 0
+    var drag: SimulatedDrag?
     var editing = false
     var view: RestoreDisplay?
     var dismissAction: (() -> Void)?
@@ -76,8 +77,13 @@ private final class LayoutSimulation: LayoutPresenting, CreationWatching {
             self.plan = updated
         }
         env.context = { self.context }
+        env.driver = { _ in
+            guard let drag = self.drag else { preconditionFailure("Unexpected transfer") }
+            return drag
+        }
         env.observe = { _, _ in
             if self.expiredOnReturn { self.time = 15 }
+            if let drag = self.drag { return .found(drag.window) }
             return self.observation
         }
         env.launch = { rule, _, allowed, refused in
@@ -87,7 +93,7 @@ private final class LayoutSimulation: LayoutPresenting, CreationWatching {
             self.launchCount += 1
             return true
         }
-        env.place = { _, previous, desktop, frame, _, allowed in
+        env.place = { _, previous, desktop, frame, _, allowed, checkpoint in
             guard allowed(), !self.refusePlacement else { return "Refused" }
             self.placeCount += 1
             self.observation = .found(LayoutMatch(id: previous.id, desktop: desktop, frame: frame))
@@ -116,6 +122,36 @@ private final class LayoutSimulation: LayoutPresenting, CreationWatching {
 }
 
 func runLayoutControllerCases() {
+    for scenario in ["resume", "cancel", "intervene", "disabled", "late", "plan changed"] {
+        let env = LayoutSimulation()
+        let sim = SimulatedDrag()
+        sim.work = env.context.work
+        env.drag = sim
+        env.plan.rules[0].desktop = 3
+        env.plan.rules[0].allowsDrag = (scenario != "disabled")
+        let c = env.controller()
+        if scenario == "late" { env.tick(c, 13) }
+        for i in 0...195 {
+            if sim.held {
+                if scenario == "cancel" { env.choose(c, "Cancel restore") }
+                if scenario == "intervene" { precondition(c.interruptTransfer()) }
+                if scenario == "plan changed" { env.plan.rules[0].allowsDrag = false }
+            }
+            env.tick(c, (scenario == "late" ? 13 : 0) + Double(i) * 0.08)
+            if env.view?.outcome != .running { break }
+        }
+        precondition(!sim.held && env.launchCount == 0 && !c.interruptTransfer())
+        if scenario == "resume" {
+            precondition(env.view?.outcome == .restored && sim.window.desktop == 3 && sim.slot == 1)
+            precondition(env.menu(c).item(withTitle: "Undo Last Layout") != nil)
+        } else if scenario == "disabled" || scenario == "late" {
+            precondition(sim.actions.isEmpty && env.view?.outcome == .timedOut)
+        } else {
+            precondition(sim.actions.last == "up" && env.view?.outcome == .cancelled)
+        }
+        c.shutdown()
+    }
+    print("PASS  Full transfer through login controller, consent withdrawal, F3 interruption and deadline")
     do {
         let env = LayoutSimulation()
         let c = env.controller()

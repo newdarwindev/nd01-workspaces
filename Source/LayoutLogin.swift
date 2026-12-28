@@ -137,7 +137,8 @@ extension LayoutLogin {
         print("Login item:", state, "Restore requested:", plan.restoreAtLogin)
         print(
             "Rules:", plan.rules.count, "Reopen:", plan.rules.filter(\.atLogin).count,
-            "New windows:", plan.rules.filter(\.onCreate).count)
+            "New windows:", plan.rules.filter(\.onCreate).count,
+            "Drag:", plan.rules.filter(\.dragEnabled).count)
         guard let context = LayoutAccess.Context.read() else {
             print("Waiting for the original six desktops on the unlocked built-in display.")
             return false
@@ -156,10 +157,12 @@ extension LayoutLogin {
             var open = 0
             var matching = 0
             var blocked = 0
+            var excluded = 0
             for rule in rules {
                 switch observe(rule) {
                 case .absent, .noWindow: break
                 case .blocked: blocked += 1
+                case .excluded: excluded += 1
                 case .found(let window):
                     open += 1
                     if window.desktop == rule.desktop,
@@ -170,7 +173,8 @@ extension LayoutLogin {
                     }
                 }
             }
-            return "\(role.label) · matched \(matching) open \(open) unresolved \(blocked) rules \(rules.count)"
+            return
+                "\(role.label) · matched \(matching) open \(open) unresolved \(blocked) excluded \(excluded) rules \(rules.count)"
         }
     }
 }

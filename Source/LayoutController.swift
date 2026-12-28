@@ -11,7 +11,15 @@ final class LayoutController: NSObject {
     }
     private var plan = LayoutPlan()
     private var loadFailed = false
+    private var ticking = false
     private var current: LayoutRun?
+    private var transfer: (index: Int, drag: LayoutDrag)?
+
+    func interruptTransfer() -> Bool {
+        guard transfer != nil else { return false }
+        cancel()
+        return true
+    }
     private var timer: Timer?
     private var history: [LayoutUndo] = []
     private var suspended = false
@@ -44,6 +52,8 @@ final class LayoutController: NSObject {
     }
 
     func shutdown() {
+        transfer?.drag.cancel()
+        transfer = nil
         enabled = false
         stopWatching()
         nextAutomatic.removeAll()
@@ -218,6 +228,9 @@ final class LayoutController: NSObject {
     #endif
 
     private func tick(_ run: LayoutRun) {
+        guard !ticking else { return }
+        ticking = true
+        defer { ticking = false }
         let now = platform.now()
         guard enabled, run.permits(now) else {
             finish(run)
@@ -227,6 +240,22 @@ final class LayoutController: NSObject {
             if current === run {
                 if run.permits(platform.now()) { render(run) } else { finish(run) }
             }
+        }
+        if let moving = transfer {
+            let result = moving.drag.advance(now: now)
+            guard current === run, result != .busy else { return }
+            transfer = nil
+            switch result {
+            case .busy: break
+            case .interrupted:
+                run.cancel(platform.now())
+            case .failed(let note):
+                run.block(moving.index, note, now: platform.now())
+            case .landed(let match):
+                run.checkpoint(moving.index, match)
+                nextCheck = platform.now() + 0.18
+            }
+            return
         }
         guard now >= nextCheck else { return }
         guard let index = run.next(now) else { return }
@@ -266,14 +295,42 @@ final class LayoutController: NSObject {
                 return
             }
         case .place(let match, let slot, let frame):
-            if let error = platform.place(rule, match, slot, frame, context, allowed) {
-                run.block(index, error, now: platform.now())
+            if match.desktop != slot {
+                guard rule.dragEnabled else {
+                    run.block(index, "Move to desktop \(slot) in Mission Control", now: platform.now())
+                    return
+                }
+                guard run.progress.secondsRemaining(now: platform.now()) >= 5 else {
+                    run.block(index, "Too little time for a desktop move", now: platform.now())
+                    return
+                }
+                let permitted = { [weak self, weak run] in
+                    guard let self, let run, self.current === run, self.enabled, self.platform.trusted(),
+                        self.platform.unlocked(), (try? self.platform.load()) == self.plan,
+                        !run.trigger.allowsLaunch || self.platform.registered()
+                    else { return false }
+                    return run.permits(self.platform.now())
+                }
+                let job = DragRequest(
+                    rule: rule, from: match, desktop: slot, frame: frame, context: context,
+                    follow: run.trigger.automatic, allowed: permitted,
+                    checkpoint: { [weak run] live in
+                        run?.checkpoint(index, live)
+                    })
+                transfer = (index, LayoutDrag(job, now: platform.now(), device: platform.driver(job)))
+                return
             }
+            let error = platform.place(rule, match, slot, frame, context, allowed) { actual in
+                run.checkpoint(index, actual)
+            }
+            if let error { run.block(index, error, now: platform.now()) }
         }
     }
 
     private func finish(_ run: LayoutRun) {
         guard current === run else { return }
+        transfer?.drag.cancel()
+        transfer = nil
         timer?.invalidate()
         timer = nil
         render(run)
@@ -284,13 +341,13 @@ final class LayoutController: NSObject {
             history = run.recovery
         }
         if run.trigger.automatic {
-            if !run.progress.pending.isEmpty || run.progress.outcome != .restored {
+            if run.entries.contains(where: { $0.excluded != nil }) || run.progress.outcome != .restored {
                 summary = "New window left in place · check layout"
             } else {
                 summary = "New window arranged"
             }
         } else {
-            summary = "Layout · " + run.progress.outcomeMessage
+            summary = "Layout · " + RestoreDisplay(run: run, now: platform.now()).heading
         }
         if run.progress.outcome == .cancelled || run.progress.outcome == .timedOut {
             // A late launch cannot silently re-arm an opted-in placement.

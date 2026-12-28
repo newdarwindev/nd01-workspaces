@@ -33,12 +33,14 @@ struct LayoutEntry {
     let rule: LayoutRule
     var reason: String? = "Checking"
     var closed = false
+    var excluded: String?
     var locked = false
     var sawApp = false
     var requestedLaunch = false
     var requestedMove = false
     var requestedSize = false
     var original: LayoutMatch?
+    var intermediate: LayoutMatch?
     var verified: LayoutMatch?
     var confirmAfter: TimeInterval?
     var nextCheck: TimeInterval = 0
@@ -82,6 +84,16 @@ struct LayoutEntry {
                 reason = nil
             }
             return nil
+        case .excluded(let note):
+            // These windows are explicitly outside the single-window rules.
+            // They must not exhaust the login budget or disable other rules.
+            if original == nil {
+                excluded = note
+                reason = nil
+            } else {
+                block(note)
+            }
+            return nil
         case .blocked(let note):
             confirmAfter = nil
             reason = note
@@ -113,9 +125,14 @@ struct LayoutEntry {
                 return nil
             }
             if original == nil { original = live }
+            if intermediate != live { intermediate = nil }
+            if requestedMove, !requestedSize, live.desktop == desktop, live.frame == original?.frame {
+                intermediate = live
+            }
             if live.desktop == desktop && live.fits(frame) {
                 if let confirmAfter, now >= confirmAfter {
                     verified = live
+                    intermediate = nil
                     reason = nil
                 } else if confirmAfter == nil {
                     confirmAfter = now + 0.16
@@ -137,7 +154,7 @@ struct LayoutEntry {
                     return nil
                 }
                 requestedMove = true
-                reason = "Checking desktop \(desktop)"
+                reason = rule.dragEnabled ? "Moving to desktop \(desktop)" : "Checking desktop \(desktop)"
             } else {
                 guard !requestedSize else {
                     reason = "Check the window size"
@@ -179,9 +196,19 @@ final class LayoutRun {
         return result
     }
 
+    // Remember confirmed intermediate geometry even if the deadline arrives
+    // between resize and position. Undo still requires the exact live match.
+    func checkpoint(_ index: Int, _ actual: LayoutMatch) {
+        guard entries.indices.contains(index), entries[index].requestedSize || entries[index].requestedMove,
+            entries[index].original?.id == actual.id
+        else { return }
+        entries[index].intermediate = actual
+    }
+
     var recovery: [LayoutUndo] {
         entries.compactMap {
-            guard let original = $0.original, let final = $0.verified, original.id == final.id,
+            guard let original = $0.original, let final = $0.verified ?? $0.intermediate,
+                original.id == final.id,
                 original != final, $0.requestedMove || $0.requestedSize
             else { return nil }
             return LayoutUndo(rule: $0.rule, before: original, after: final)
@@ -212,6 +239,8 @@ final class LayoutRun {
         if let pausedReason, progress.outcome != .restored { return pausedReason }
         let waiting = items.compactMap { entry in entry.reason.map { "\(entry.rule.name) · \($0)" } }
         if !waiting.isEmpty { return waiting.joined(separator: "  •  ") }
+        let excluded = items.compactMap { entry in entry.excluded.map { "\(entry.rule.name) · \($0)" } }
+        if !excluded.isEmpty { return "Skipped · " + excluded.joined(separator: "  •  ") }
         let closed = items.filter(\.closed).count
         if closed == items.count { return "No open apps" }
         return closed == 0 ? "Ready" : "Ready · \(closed) closed"

@@ -353,4 +353,5 @@ print("PASS  Obsolete reads, expiry, dropped mismatched queues and ordered rapid
 runRestoreProgressTests()
 try runLayoutCases()
 runLayoutControllerCases()
+runLayoutDragCases()
 if ProcessInfo.processInfo.environment["ND01_CHECK_VIEWS"] == "1" { runLayoutViewCases() }

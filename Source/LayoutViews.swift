@@ -80,11 +80,12 @@ struct LayoutEditor: View {
                     .disabled(draft.rules.count >= 18)
             }
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 9) {
+                HStack(spacing: 6) {
                     caption("Application", 168)
                     caption("Desktop", 174)
                     caption("Pane", 145)
                     caption("On open", 60)
+                    caption("Drag", 44)
                     caption("Reopen", 70)
                 }.padding(.horizontal, 12).padding(.vertical, 9)
                 Divider()
@@ -97,7 +98,7 @@ struct LayoutEditor: View {
                         }.frame(maxWidth: .infinity).padding(.vertical, 66)
                     }
                     ForEach($draft.rules) { $rule in
-                        HStack(spacing: 9) {
+                        HStack(spacing: 6) {
                             HStack(spacing: 7) {
                                 Image(nsImage: NSWorkspace.shared.icon(forFile: rule.path))
                                     .resizable().frame(width: 22, height: 22).accessibilityHidden(true)
@@ -112,6 +113,7 @@ struct LayoutEditor: View {
                                     if new == Role.remote.rawValue {
                                         rule.onCreate = false
                                         rule.atLogin = false
+                                        rule.allowsDrag = false
                                     }
                                 }
                             Picker("Pane for \(rule.name)", selection: $rule.pane) {
@@ -123,6 +125,23 @@ struct LayoutEditor: View {
                                 .labelsHidden().frame(width: 60, alignment: .leading)
                                 .disabled(rule.role == .remote)
                                 .help("Place a new window once. Leave later manual moves alone.")
+                            Toggle(
+                                "Drag",
+                                isOn: Binding(
+                                    get: { rule.dragEnabled },
+                                    set: { rule.allowsDrag = $0 }
+                                )
+                            )
+                            .labelsHidden()
+                            .accessibilityLabel("Allow title-bar dragging for \(rule.name)")
+                            .accessibilityHint("Dragging can move the pointer and keyboard focus.")
+                            .frame(width: 44, alignment: .leading)
+                            .disabled(!rule.canDrag)
+                            .help(
+                                rule.canDrag
+                                    ? "Allow native title-bar drags for this app during sign-in restore, Restore Layout and on open. The pointer and keyboard focus can move."
+                                    : "Title-bar dragging is unavailable for this app or desktop."
+                            )
                             Toggle("Reopen \(rule.name) at login", isOn: $rule.atLogin)
                                 .labelsHidden().frame(width: 70, alignment: .leading)
                                 .disabled(!draft.restoreAtLogin || !rule.mayLaunch)
@@ -137,7 +156,11 @@ struct LayoutEditor: View {
                                 Image(systemName: "minus.circle")
                             }
                             .buttonStyle(.borderless).accessibilityLabel("Remove \(rule.name)")
-                        }.padding(.horizontal, 12).padding(.vertical, 4)
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 4)
+                        .onAppear {
+                            if !rule.canDrag { rule.allowsDrag = false }
+                        }
                         Divider()
                     }
                 }.frame(minHeight: 218, maxHeight: 295)
@@ -145,7 +168,7 @@ struct LayoutEditor: View {
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(RoundedRectangle(cornerRadius: 8).stroke(Color(nsColor: .separatorColor)))
             Text(
-                "On open arranges a new window once. Reopen can start supported apps at login. Restore Layout only arranges open windows."
+                "On open places a new window once. Drag can change the desktop, pointer and focus. Reopen starts an app at login."
             )
             .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -171,16 +194,26 @@ struct RestoreDisplay: Equatable {
     let outcome: RestoreProgress.Outcome
     let login: Bool
     let launchRequested: Bool
+    let pendingChange: Bool
 
     init(run: LayoutRun, now: TimeInterval) {
         let progress = run.progress
         seconds = progress.secondsRemaining(now: now)
         outcome = progress.outcome
-        heading =
-            outcome == .restored && run.entries.allSatisfy(\.closed)
-            ? "Nothing to arrange" : progress.outcomeMessage
+        if outcome == .restored && run.entries.contains(where: { $0.excluded != nil }) {
+            heading = "Finished with skipped windows"
+        } else {
+            heading =
+                outcome == .restored && run.entries.allSatisfy(\.closed)
+                ? "Nothing to arrange" : progress.outcomeMessage
+        }
         login = run.trigger.allowsLaunch
         launchRequested = run.entries.contains { $0.requestedLaunch && !$0.sawApp }
+        pendingChange =
+            launchRequested
+            || run.entries.contains {
+                ($0.requestedMove || $0.requestedSize) && $0.verified == nil
+            }
         lines = Role.allCases.map { run.line(for: $0) }
         overdue = Role.allCases.filter {
             if case .timedOut = progress.state(for: $0) { return true }
@@ -223,12 +256,12 @@ struct LayoutMeter: View {
             HStack {
                 Text(
                     display.outcome == .timedOut
-                        ? (display.launchRequested
-                            ? "15 seconds elapsed. An app may still finish opening."
+                        ? (display.pendingChange
+                            ? "15 seconds elapsed. A pending request may still finish."
                             : "15 seconds elapsed. Placement stopped.")
                         : display.outcome == .cancelled
-                            ? (display.launchRequested
-                                ? "Placement stopped. An app may still finish opening." : "Placement stopped.")
+                            ? (display.pendingChange
+                                ? "No new requests. A pending request may still finish." : "Placement stopped.")
                             : display.login ? "Sign-in restore" : "Existing windows only"
                 )
                 .foregroundStyle(.secondary).font(.callout)
